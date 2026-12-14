@@ -1,0 +1,20 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+*.egg-info/
+
+# Fono runtime state that must never be committed
+.fono/
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+fono-data/
+
+# Editors and OS files
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
