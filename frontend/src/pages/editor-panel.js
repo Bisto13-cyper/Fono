@@ -14,6 +14,7 @@ import { createCodeEditor } from '../editors/code-editor.js';
 import { formatBytes, formatDate, fileKindLabel } from '../utils/format.js';
 import { confirmDialog } from '../components/dialogs.js';
 import { toast } from '../components/toast.js';
+import { renderPagePanel } from './page-panel.js';
 
 const AUTOSAVE_DELAY = 1200;
 const POLL_INTERVAL = 5000;
@@ -27,10 +28,18 @@ const SAVE_STATES = {
 };
 
 export class EditorPanel {
-  constructor({ host, onClose, onSaved }) {
+  constructor({ host, onClose, onSaved, onOpenItem, pageApi, onLibraryChanged }) {
     this.host = host;
     this.onClose = onClose || (() => {});
     this.onSaved = onSaved || (() => {});
+    // Opening another page from a link or a backlink goes through the app.
+    this.onOpenItem = onOpenItem || (() => {});
+    // Page metadata (title, tags, backlinks) lives behind /api/pages.
+    this.pageApi = pageApi || null;
+    // Favourites and tags also show in the sidebar, so it is told to refresh.
+    this.onLibraryChanged = onLibraryChanged || (() => {});
+    this.pageInfo = null;
+    this.panelOpen = true;
     this.item = null;
     this.version = null;
     this.dirty = false;
@@ -54,6 +63,7 @@ export class EditorPanel {
 
     this.stopTimers();
     this.item = item;
+    this.pageInfo = null;
     this.dirty = false;
     this.saving = false;
     this.conflict = null;
@@ -69,6 +79,7 @@ export class EditorPanel {
       this.lineEnding = data.line_ending;
       this.hadBom = data.had_bom;
       this.renderBody(data);
+      this.loadPageInfo();
       this.startPolling();
       if (this.editor && this.editor.focus) this.editor.focus();
     } catch (error) {
@@ -263,14 +274,44 @@ export class EditorPanel {
     banner.dataset.role = 'banner';
     banner.hidden = true;
 
+    const panelButton = document.createElement('button');
+    panelButton.type = 'button';
+    panelButton.className = 'btn btn-ghost';
+    panelButton.textContent = 'Page details';
+    panelButton.setAttribute('aria-expanded', this.panelOpen ? 'true' : 'false');
+    panelButton.addEventListener('click', () => this.togglePanel());
+    actions.prepend(panelButton);
+
     const body = document.createElement('div');
     body.className = 'editor-body';
     body.dataset.role = 'body';
 
-    shell.append(header, banner, body);
+    const panel = document.createElement('aside');
+    panel.className = 'page-panel';
+    panel.dataset.role = 'page-panel';
+    panel.setAttribute('aria-label', 'Page details');
+    panel.hidden = !this.panelOpen;
+
+    const split = document.createElement('div');
+    split.className = 'editor-split';
+    split.append(body, panel);
+
+    shell.append(header, banner, split);
     this.host.append(shell);
 
-    this.els = { shell, header, titles, name, meta, state, saveButton, banner, body };
+    this.els = {
+      shell,
+      header,
+      titles,
+      name,
+      meta,
+      state,
+      saveButton,
+      banner,
+      body,
+      panel,
+      panelButton,
+    };
     this.updateMeta(this.data);
   }
 
@@ -409,6 +450,7 @@ export class EditorPanel {
         onSave: () => this.save(),
         assetUrl,
         onRequestImage: () => this.pickImage(),
+        onNavigateLink: (target) => this.followLink(target),
       });
     } else if (ext === '.csv' || ext === '.tsv') {
       this.editor = createCsvEditor({
@@ -451,6 +493,139 @@ export class EditorPanel {
 
     body.append(this.editor.element);
     this.ready = true;
+  }
+
+  // -- page details ------------------------------------------------------
+  togglePanel() {
+    this.panelOpen = !this.panelOpen;
+    if (!this.els) return;
+    this.els.panel.hidden = !this.panelOpen;
+    this.els.panelButton.setAttribute('aria-expanded', this.panelOpen ? 'true' : 'false');
+    if (this.panelOpen) this.renderPagePanel();
+  }
+
+  async loadPageInfo() {
+    if (!this.pageApi || !this.item) return;
+    // Only Markdown pages have page metadata; asking for a CSV's page would be
+    // a 404 in the browser console for nothing.
+    const ext = (this.item.ext || '').toLowerCase();
+    if (this.item.kind === 'file' && ext !== '.md' && ext !== '.markdown') {
+      // A CSV or an image has no page: hide the panel instead of showing an
+      // empty one.
+      this.pageInfo = null;
+      if (this.els) {
+        this.els.panel.hidden = true;
+        this.els.panelButton.hidden = true;
+      }
+      return;
+    }
+    if (this.els) this.els.panelButton.hidden = false;
+    const wanted = this.item.id;
+    try {
+      const info = await this.pageApi.getPage(wanted);
+      // The item may have changed while this was in flight.
+      if (!this.item || this.item.id !== wanted) return;
+      this.pageInfo = info;
+    } catch {
+      // Not every file is a page (a CSV, an image); the panel just stays empty.
+      if (!this.item || this.item.id !== wanted) return;
+      this.pageInfo = null;
+    }
+    if (this.pageInfo && this.pageInfo.page && this.els) {
+      // A page with a title of its own shows that title, not the file name.
+      this.els.name.textContent = this.pageInfo.page.title;
+    }
+    this.renderPagePanel();
+  }
+
+  renderPagePanel() {
+    if (!this.els || !this.els.panel) return;
+    renderPagePanel(this.els.panel, {
+      page: this.pageInfo,
+      handlers: {
+        onPatch: async (patch) => {
+          try {
+            this.pageInfo = await this.pageApi.patchPage(this.item.id, patch);
+            if (this.pageInfo && this.pageInfo.page) {
+              this.els.name.textContent = this.pageInfo.page.title;
+            }
+            this.renderPagePanel();
+            toast('Page updated.');
+          } catch (error) {
+            toast(error.message || 'Could not update the page.', 'error');
+          }
+        },
+        onToggleFavorite: async () => {
+          try {
+            const isFavorite = Boolean(this.pageInfo && this.pageInfo.favorite);
+            if (isFavorite) await this.pageApi.removeFavorite(this.item.id);
+            else await this.pageApi.addFavorite(this.item.id);
+            await this.loadPageInfo();
+            this.onLibraryChanged();
+            toast(isFavorite ? 'Removed from favourites.' : 'Added to favourites.');
+          } catch (error) {
+            toast(error.message || 'Could not change the favourite.', 'error');
+          }
+        },
+        onAddTag: async (name) => {
+          try {
+            await this.pageApi.addTag(this.item.id, name);
+            await this.loadPageInfo();
+            this.onLibraryChanged();
+          } catch (error) {
+            toast(error.message || 'Could not add the tag.', 'error');
+          }
+        },
+        onRemoveTag: async (name) => {
+          const tag = (this.pageInfo.tags || []).includes(name) ? name : null;
+          if (!tag) return;
+          try {
+            const tags = await this.pageApi.listTags();
+            const entry = (tags.tags || []).find((row) => row.name === name);
+            if (!entry) return;
+            await this.pageApi.removeTag(this.item.id, entry.id);
+            await this.loadPageInfo();
+            this.onLibraryChanged();
+          } catch (error) {
+            toast(error.message || 'Could not remove the tag.', 'error');
+          }
+        },
+        onOpenItem: (entry) => {
+          if (entry && entry.id) this.onOpenItem({ id: entry.id, name: entry.title });
+        },
+      },
+    });
+  }
+
+  /** Follow an internal link from the preview. */
+  async followLink(target) {
+    let links = (this.pageInfo && this.pageInfo.outgoing_links) || [];
+    const wanted = String(target || '').trim();
+    const decoded = (() => {
+      try {
+        return decodeURIComponent(wanted);
+      } catch {
+        return wanted;
+      }
+    })();
+    const clean = decoded.replace(/^\.\//, '').split('#')[0];
+    const pick = () =>
+      links.find((link) => link.raw_target === decoded) ||
+      links.find((link) => link.raw_target === clean) ||
+      links.find((link) => link.raw_target.toLowerCase() === clean.toLowerCase());
+
+    let match = pick();
+    if (!match) {
+      // The panel may not have loaded yet: ask the server before giving up.
+      await this.loadPageInfo();
+      links = (this.pageInfo && this.pageInfo.outgoing_links) || [];
+      match = pick();
+    }
+    if (match && match.resolved && match.target_id) {
+      this.onOpenItem({ id: match.target_id, name: match.target_title });
+      return;
+    }
+    toast(`"${clean}" is not a page in this Vault yet.`, 'warn');
   }
 
   // -- image insertion ---------------------------------------------------

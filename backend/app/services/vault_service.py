@@ -25,7 +25,7 @@ from typing import Any, Dict, Iterator, Optional
 from ..core.config import AppConfigStore, Settings, VERSION
 from ..core.errors import ApiError, bad_request
 from ..core.paths import FONO_DIR_NAME, PathSafetyError, VaultRoot
-from ..db.connection import connect
+from ..db.connection import connect, transaction
 from ..db.migrations import apply_migrations, current_version
 from ..db.models import Vault, new_id, now_iso
 from .index_service import ensure_root_item, reconcile
@@ -121,13 +121,56 @@ class VaultManager:
     def __init__(self, settings: Settings) -> None:
         self.settings = settings
         self.config = AppConfigStore(settings.config_path)
+        # Imported lazily: these modules import VaultContext from this one.
+        self.watcher: Optional[Any] = None
 
     # -- active vault ---------------------------------------------------
     def active(self) -> Optional[Dict[str, str]]:
         return self.config.active_vault()
 
     def close(self) -> None:
+        self.stop_watcher()
         self.config.clear_active_vault()
+
+    # -- watcher ---------------------------------------------------------
+    def start_watcher(self, ctx: VaultContext) -> None:
+        self.stop_watcher()
+        if not self.settings.watch_enabled:
+            return
+        from .watcher_service import VaultWatcher
+
+        try:
+            watcher = VaultWatcher(self.settings, ctx.root, ctx.vault_id, ctx.root_item_id)
+            watcher.start()
+            self.watcher = watcher
+        except Exception:  # pragma: no cover - a watcher must never block opening
+            self.watcher = None
+
+    def stop_watcher(self) -> None:
+        if self.watcher is not None:
+            try:
+                self.watcher.stop()
+            finally:
+                self.watcher = None
+
+    def watcher_status(self) -> Dict[str, Any]:
+        if self.watcher is None:
+            return {
+                "running": False,
+                "mode": "poll",
+                "interval_seconds": self.settings.watch_interval_seconds,
+                "enabled": self.settings.watch_enabled,
+                "ticks": 0,
+                "changes_applied": 0,
+                "files_watched": 0,
+                "last_tick_at": None,
+                "last_change_at": None,
+                "last_error": None,
+                "pending": 0,
+            }
+        status = self.watcher.status.to_dict()
+        status["enabled"] = True
+        return status
 
     # -- open -----------------------------------------------------------
     def open(self, raw_path: Optional[str]) -> VaultContext:
@@ -205,8 +248,21 @@ class VaultManager:
                 ).fetchone()
                 vault = Vault.from_row(row)
 
+            from .organize_service import ensure_derived
+            from .pages_service import ensure_default_templates
+
+            early = VaultContext(
+                vault=vault,
+                root=vault_root,
+                conn=conn,
+                root_item_id=root_item_id,
+                settings=self.settings,
+            )
+            ensure_default_templates(early)
+            ensure_derived(early)
+
             self.config.set_active_vault(vault.id, vault.root_path)
-            return VaultContext(
+            context = VaultContext(
                 vault=vault,
                 root=vault_root,
                 conn=conn,
@@ -214,6 +270,8 @@ class VaultManager:
                 settings=self.settings,
                 last_scan=scan_summary,
             )
+            self.start_watcher(context)
+            return context
         except BaseException:
             conn.close()
             raise
@@ -279,7 +337,12 @@ class VaultManager:
 
     # -- maintenance ----------------------------------------------------
     def rescan(self, ctx: VaultContext) -> Dict[str, Any]:
+        from .organize_service import cleanup_orphans, rebuild_derived
+
         result = reconcile(ctx.conn, ctx.root, ctx.vault_id, ctx.root_item_id)
+        with transaction(ctx.conn):
+            cleanup_orphans(ctx.conn)
+        rebuild_derived(ctx)
         row = ctx.conn.execute(
             "SELECT * FROM vaults WHERE id = ?", (ctx.vault_id,)
         ).fetchone()

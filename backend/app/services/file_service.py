@@ -47,6 +47,24 @@ DEFAULT_SORT = "name"
 # ---------------------------------------------------------------------------
 # lookups
 # ---------------------------------------------------------------------------
+def _subtree_ids(ctx: VaultContext, rel_path: str) -> List[str]:
+    rows = ctx.conn.execute(
+        "SELECT id FROM items WHERE vault_id = ? AND (rel_path = ? OR rel_path LIKE ?)",
+        (ctx.vault_id, rel_path, rel_path + "/%"),
+    ).fetchall()
+    return [str(row["id"]) for row in rows]
+
+
+def _derive_subtree(ctx: VaultContext, rel_path: str) -> None:
+    """Refresh pages, tags, links and the search index for a changed subtree."""
+
+    from . import organize_service
+
+    ids = _subtree_ids(ctx, rel_path)
+    if ids:
+        organize_service.derive_items(ctx.conn, ctx, ids)
+
+
 def item_payload(row: sqlite3.Row, has_children: Optional[bool] = None) -> Dict[str, Any]:
     payload = {
         "id": row["id"],
@@ -327,6 +345,9 @@ def create_file(
         except OSError:  # pragma: no cover - best effort
             pass
         raise
+    # Index the new page straight away: a search right after creating it must
+    # find it, without waiting for the watcher's next poll.
+    _derive_subtree(ctx, rel_path)
     return item_payload(row)
 
 
@@ -371,6 +392,7 @@ def create_folder(
         except OSError:  # pragma: no cover - best effort
             pass
         raise
+    _derive_subtree(ctx, rel_path)
     return item_payload(row, has_children=False)
 
 
@@ -445,6 +467,7 @@ def rename_item(ctx: VaultContext, item_id: str, name: str) -> Dict[str, Any]:
         os.rename(target, source)
         raise
 
+    _derive_subtree(ctx, new_rel)
     updated = get_item_row(ctx.conn, ctx.vault_id, item_id)
     return item_payload(
         updated,
@@ -513,6 +536,7 @@ def move_item(
         os.rename(target, source)
         raise
 
+    _derive_subtree(ctx, new_rel)
     updated = get_item_row(ctx.conn, ctx.vault_id, item_id)
     return item_payload(
         updated,
@@ -591,6 +615,7 @@ def copy_item(
         except OSError:  # pragma: no cover - best effort
             pass
         raise
+    _derive_subtree(ctx, new_rel)
     return item_payload(
         created,
         has_children(ctx.conn, created["id"]) if created["kind"] == "folder" else None,
@@ -643,6 +668,7 @@ def trash_item(ctx: VaultContext, item_id: str) -> Dict[str, Any]:
             500, "trash_failed", "Could not move the item to Trash.", {"reason": str(exc)}
         ) from exc
 
+    subtree_ids = _subtree_ids(ctx, row["rel_path"])
     trash_rel = f".fono/trash/{trash_id}/{row['name']}"
     try:
         with transaction(ctx.conn):
@@ -667,6 +693,9 @@ def trash_item(ctx: VaultContext, item_id: str) -> Dict[str, Any]:
                 ),
             )
             ctx.conn.execute("DELETE FROM items WHERE id = ?", (row["id"],))
+            from . import organize_service
+
+            organize_service.remove_derived(ctx.conn, subtree_ids)
     except BaseException:
         try:
             shutil.move(str(trash_target), str(source))
@@ -818,6 +847,7 @@ def restore_trash(ctx: VaultContext, trash_id: str) -> Dict[str, Any]:
     except OSError:  # pragma: no cover - best effort
         pass
 
+    _derive_subtree(ctx, target_rel)
     payload = item_payload(
         created,
         has_children(ctx.conn, created["id"]) if created["kind"] == "folder" else None,

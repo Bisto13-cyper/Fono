@@ -192,3 +192,148 @@ Import/Export.
 is the only control that lets a quoted field containing a newline be read *and*
 edited without being flattened. Wide tables scroll horizontally on a phone rather
 than turning into cards, which keeps one code path.
+
+## The watcher polls instead of using OS events
+
+The specification suggests `watchdog`. Fono polls instead: it takes a snapshot of
+the Vault (path, size, mtime) every 3 seconds and indexes only the paths whose
+snapshot entry changed.
+
+Why: a poll needs no extra dependency, keeps the no-build-step install to the
+Python standard library plus the packages already listed, and cannot silently
+stop reporting. inotify and FSEvents both drop events on network shares,
+removable media and after a laptop wakes from sleep, and the user is never told.
+A poll that misses a change because the Vault was offline is covered by the same
+"Rescan Vault" and "Rebuild index" buttons, which are visible in the sidebar.
+
+The cost is up to one interval of latency (3 seconds by default,
+`FONO_WATCH_INTERVAL`) and a directory walk per interval. On the 500-file test
+Vault a tick costs single-digit milliseconds.
+
+## The full-text index is its own table
+
+`items_fts` is a separate FTS5 virtual table keyed by `item_id`, not a column on
+`items`. A rebuild drops it and re-derives it without touching the item table, a
+row can be updated without rewriting the item row, and the ranking weights are
+declared in one query. Metadata (pages, tags, links, favourites, recent) is
+stored in ordinary tables next to it, so a search never has to parse Markdown.
+
+## A page title typed in Fono is an override, not a file edit
+
+Renaming a page in Fono stores the new title in `pages.title` with
+`title_source = 'manual'`. The file keeps its own `# heading`. Writing the title
+into the file would mean Fono silently rewriting content the user did not edit,
+and would fight anyone editing the same file in another editor. The panel says
+"Title set in Fono" so the difference is visible, and a rebuild carries manual
+titles, icons and covers across.
+
+## Tags come from the frontmatter, and from the app
+
+A file's YAML `tags: [a, b]` is the source of truth for that file: re-indexing it
+replaces its derived tags. A tag added through `POST /api/items/{id}/tags` is
+kept across re-indexing of the same file, because the app has no other place to
+store it and the user asked for it explicitly. Deleting a tag row in the file
+therefore does not remove a tag the user added in the app; that is deliberate and
+recorded here.
+
+## A folder's `index.md` is the folder page's content
+
+A folder with an `index.md` becomes one page: the folder item carries the title,
+tags, links and text, and the `index.md` file row stays in the index only so it
+can be found by name. Without this rule a search for a word in a project page
+returned both the page and its file, and the subpage list contained the page's
+own content.
+
+## Credentials live outside the Vault and are never echoed back
+
+Fono never asks for a token in the interface and never writes one down. It reads
+`FONO_NOTION_TOKEN`, `FONO_GOOGLE_CLIENT_ID`, `FONO_GOOGLE_CLIENT_SECRET` and
+`FONO_GOOGLE_REFRESH_TOKEN` from the environment, or the same values from
+`integrations.json` in the Fono data directory (`~/.local/share/fono` on Linux,
+`~/Library/Application Support/fono` on macOS), which is outside the Vault, outside
+the repository and safe to gitignore because it never existed there.
+
+Why: a token pasted into a chat, a settings form or a database row is a token in a
+log, a backup and a screenshot. The settings screen reports only four things -
+whether a credential is present, where it came from, which fields are missing, and
+an 8-character SHA-256 fingerprint that cannot be reversed. Nothing in the API
+returns a credential, and no error message includes one.
+
+The cost is that the user must create the credential themselves, once, following
+the steps in the README. That is the trade the specification asks for.
+
+## Import and export are separate actions with explicit replace flags
+
+Nothing runs on a timer and nothing syncs by itself. An import refuses to touch an
+existing local file (`409 local_file_exists`, `409 already_imported`), and an
+export only ever creates a new Notion page. Overwriting is possible, but it takes
+an explicit `replace: true`, and for a sheet also `confirm_replace: true`.
+
+## Back up before replacing, on the local side
+
+When an import is allowed to replace a local file, the file is copied to
+`.fono/backups/<job id>/<name>` first and the job record carries the path. The
+copy happens before the write, so a failed import cannot lose the old content.
+
+On the remote side Fono does not take a copy: it saves the sheet's previous values
+in the job's `detail` before a replace, which is enough to see what was replaced
+and to type it back, and it refuses to replace at all without `confirm_replace`.
+
+## Unsupported Notion blocks are reported, not approximated
+
+A block Fono cannot convert is not turned into a guess. The job is marked
+`partial`, the block types are counted and listed, the file's frontmatter records
+`notion_unsupported: [...]`, and the page keeps a `notion_id` so it can be found
+again. The specification asks for an honest conversion; a silent approximation
+would be worse than a visible gap.
+
+## Google Sheets uses a refresh token the user creates
+
+The specification says "connect through Google OAuth". Fono does not run its own
+OAuth redirect flow: a local app with no public callback URL cannot register one
+without a hosted redirect, and Fono must work offline. The user creates a Desktop
+OAuth client and a refresh token once, in their own Google account, and Fono
+exchanges the refresh token for a short-lived access token on demand. The access
+token is held in memory for one request cycle and never written down.
+
+## A backup is a folder, not an archive
+
+`create_backup` writes a directory: `manifest.json`, `database.sqlite` and a
+`vault/` copy. A zip would be smaller, but a folder can be inspected, a partial
+copy is visible instead of hidden inside an archive, and a restore is a plain
+copy that cannot fail on an archive format. The database is copied with
+`sqlite3.Connection.backup`, which is transactionally consistent while the server
+is running; copying the file directly can capture a half-written page.
+
+## A restored database keeps its vault identity
+
+`restore_backup` rewrites `vaults.root_path` in the copied database to the restore
+destination. Without that, opening the restored folder would create a new vault
+row, rescan into new item ids, and lose every manual page title, tag added in the
+app, favourite and mapping. With it, a restore is a move, not a new Vault.
+
+## Opening a Vault derives only what is missing
+
+Opening used to rebuild every derived table every time: 10.7 seconds on a
+3,000-file Vault, and 15.9 seconds when the index was already complete. It now
+fills in the items that have no search row and leaves the rest alone. The check
+itself was the first bug found: joining `items` to `items_fts` on `item_id`
+(a column FTS5 stores as UNINDEXED) scanned the whole virtual table per item, so
+"derive nothing" took 15.8 seconds. Two linear reads and a set difference fixed it.
+
+The cost is that a derived table which is *wrong* rather than missing is not
+repaired on open. That is what "Rebuild index" is for, and it is in the sidebar.
+
+## The graph is capped and laid out deterministically
+
+The server returns at most `limit` nodes (default 300), chosen by link degree, plus
+the focused page and its neighbours, and says what it left out. The client draws a
+ring layout by degree rather than a physics simulation: a simulation over hundreds
+of nodes is slow, jitters while it settles, and never looks the same twice. A ring
+is instant, stable and shows hubs by position.
+
+## `Ctrl/Cmd+K` opens the command palette
+
+It used to focus the search box. The palette includes search as one of its
+commands and adds the actions a keyboard user wants, so the shortcut now opens the
+palette. The search box is still there for typing a query directly.

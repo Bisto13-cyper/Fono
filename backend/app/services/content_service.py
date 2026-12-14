@@ -282,6 +282,9 @@ def write_content(
             ),
         )
 
+    from . import organize_service
+
+    organize_service.derive_items(ctx.conn, ctx, _with_folder_page(ctx, item_id))
     updated = get_item_row(ctx.conn, ctx.vault_id, item_id)
     result = content_payload(ctx, updated)
     result["saved_at"] = now_iso()
@@ -325,6 +328,24 @@ def resolve_asset(ctx: VaultContext, item_id: str, rel_path: str) -> Tuple[Path,
     if not target.is_file():
         raise not_found("asset_not_found", "That asset does not exist.", path=combined)
     return target, detect_mime(target.name) or "application/octet-stream"
+
+
+def _with_folder_page(ctx: VaultContext, item_id: str) -> list:
+    """The item, plus its folder when the item is that folder's `index.md`.
+
+    A folder's page carries the text of its `index.md`, so saving that file has
+    to refresh the folder row too.
+    """
+
+    ids = [item_id]
+    row = get_item_row(ctx.conn, ctx.vault_id, item_id)
+    if str(row["name"]).lower() in {"index.md", "index.markdown"} and row["parent_id"]:
+        parent = ctx.conn.execute(
+            "SELECT id, kind FROM items WHERE id = ?", (row["parent_id"],)
+        ).fetchone()
+        if parent is not None and parent["kind"] == "folder":
+            ids.append(str(parent["id"]))
+    return ids
 
 
 def save_attachment(
@@ -424,6 +445,13 @@ def save_attachment(
             pass
         raise
 
+    from . import organize_service
+
+    organize_service.derive_items(
+        ctx.conn,
+        ctx,
+        [str(created["id"])] + ([str(page["id"])] if created_folder else []),
+    )
     markdown_path = f"assets/{final_name}"
     return {
         "item": item_payload(created),

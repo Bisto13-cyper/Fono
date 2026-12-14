@@ -106,6 +106,7 @@ export function confirmDialog({
   title,
   message,
   confirmLabel = 'Confirm',
+  cancelLabel = 'Cancel',
   danger = false,
 }) {
   const dialog = buildDialog(`

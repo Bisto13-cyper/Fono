@@ -520,6 +520,279 @@ Refusals: `400 invalid_name` (traversing or reserved name), `400 empty_upload`,
 
 ---
 
+## 8. Search
+
+`GET /api/search?q=…`
+
+Full-text search over the SQLite FTS5 index. It never walks the Vault: the
+watcher and the save path keep the index current, so a search is a single query.
+
+| Query parameter | Meaning |
+| --- | --- |
+| `q` | Words to look for. `"a phrase"` stays a phrase; every other word is a prefix. Required. |
+| `folder_id` | Limit to a folder and everything under it. |
+| `type` | File extension, `md` or `.md`. |
+| `kind` | `file` or `folder`. |
+| `tag` | Only items carrying this tag. |
+| `modified_since`, `modified_until` | ISO date or timestamp bounds. |
+| `sort` | `relevance` (default), `modified`, `name`. |
+| `page`, `page_size` | Pagination, same shape as the file list. |
+
+What is indexed per item: the page title, the body text (Markdown source, HTML
+with tags stripped, CSV cell values), the tag names, and the path.
+
+The query is not handed to FTS5 raw. Every word is quoted and joined with `AND`,
+so `AND`, `OR`, `NEAR`, `*` and `(` typed into the search box are searched for
+rather than obeyed. `match` in the response is the expression actually run.
+
+```json
+{
+  "query": "sourdough",
+  "match": "\"sourdough\"*",
+  "results": [
+    {
+      "id": "…", "kind": "file", "name": "Sourdough.md", "title": "Sourdough",
+      "rel_path": "Notes/Sourdough.md", "ext": ".md", "is_page": true,
+      "score": -3.21,
+      "snippet": "\n# <mark>Sourdough</mark>\n\nA <mark>sourdough</mark> starter needs flour…",
+      "title_snippet": "<mark>Sourdough</mark>"
+    }
+  ],
+  "pagination": { "page": 1, "page_size": 25, "total": 3, "total_pages": 1, "has_more": false },
+  "filters": { "folder_id": null, "kind": null, "ext": null, "tag": null, "sort": "relevance" },
+  "took_ms": 1,
+  "indexed_rows": 15
+}
+```
+
+`score` is bm25 with weights title 9, tags 6, path 3, body 1; **lower is a
+better match** and the results are already ordered that way. `snippet` and
+`title_snippet` carry `<mark>` around the match and are HTML-escaped by FTS5.
+
+## 9. Pages
+
+`GET /api/pages/{item_id}` returns everything the page panel shows: the item, the
+page row (title, `title_source`, icon, cover, folder-page flags), its tags, the
+favourite state, subpages, backlinks, outgoing links and the page breadcrumbs.
+
+```json
+{
+  "item": { "id": "…", "name": "Ideas.md", "rel_path": "Notes/Ideas.md", "kind": "file" },
+  "page": {
+    "item_id": "…", "title": "Ideas", "title_source": "derived",
+    "icon": null, "cover": null, "is_folder_page": false,
+    "index_item_id": null, "parent_page_id": "…", "updated_at": "…"
+  },
+  "tags": ["ideas"],
+  "favorite": false,
+  "favorited_at": null,
+  "subpages": [{ "id": "…", "title": "Plan", "rel_path": "…", "kind": "file" }],
+  "backlinks": [{ "id": "…", "title": "Hub", "rel_path": "Notes/Hub.md", "raw_target": "Ideas.md", "link_kind": "markdown" }],
+  "outgoing_links": [{ "raw_target": "Gardening", "link_kind": "wiki", "resolved": true, "target_id": "…" }],
+  "page_breadcrumbs": [{ "id": "…", "title": "Project Alpha", "rel_path": "Projects/Project Alpha" }]
+}
+```
+
+`PATCH /api/pages/{item_id}` sets `title`, `icon`, `cover`, or clears the last
+two with `clear_icon` / `clear_cover`. An empty title is `400 invalid_title`.
+
+A title typed here is **an override stored in the database**; the file keeps its
+own heading and is never rewritten. `title_source` says `derived` or `manual`.
+A non-page file (a CSV, an image) answers `404 not_a_page`.
+
+`GET /api/pages/{item_id}/backlinks` returns just the backlink list.
+
+## 10. Tags, favourites, recent items, templates
+
+| Endpoint | Purpose |
+| --- | --- |
+| `GET /api/tags` | Every tag with its item count. |
+| `GET /api/tags/{name}/items` | Items carrying one tag, paginated. |
+| `POST /api/items/{id}/tags` | Attach a tag. Body `{"name": "someday"}`. A leading `#` is stripped. |
+| `DELETE /api/items/{id}/tags/{tag_id}` | Detach a tag by tag id. |
+| `GET /api/favorites` | Favourited items, newest first. |
+| `POST /api/favorites/{id}` | Favourite an item. Idempotent. |
+| `DELETE /api/favorites/{id}` | Un-favourite. Idempotent. |
+| `GET /api/recent?limit=30` | Recently opened items, newest first. |
+| `POST /api/recent/{id}` | Record that an item was opened. |
+| `GET /api/templates` | Templates in `.fono/templates`, with `name`, `file_name`, `title`, `preview`. |
+| `POST /api/templates` | Create a template. Body `{"name": "book-note", "body": "…"}`. |
+| `POST /api/templates/{name}/use` | Create a page from it. Body `{"file_name": "Dune.md", "folder_id": null}`. `{{title}}`, `{{date}}` and `{{time}}` are substituted. |
+
+Tags come from a file's YAML frontmatter (`tags: [a, b]`) and from this API. A
+tag added through the API survives a re-index of the file; frontmatter tags are
+replaced by what the file says.
+
+## 11. Index maintenance and the watcher
+
+| Endpoint | Purpose |
+| --- | --- |
+| `GET /api/index/status` | Item, search-row, page, link and tag counts, the last scan time, the schema version and the watcher status. |
+| `POST /api/index/rebuild` | Reconcile the item table against the files, then rebuild every derived table from scratch. Manual page titles, icons and covers are carried across. |
+| `GET /api/watcher` | Is the watcher running, its interval, ticks, changes applied, files watched, last tick, last change, last error. |
+| `POST /api/watcher/tick` | Poll once, now, instead of waiting for the next interval. |
+| `POST /api/index/rescan` | (Phase 1) Reconcile the item table against the files. Now also refreshes the derived tables. |
+
+The watcher is a poller: it takes a snapshot of the Vault every
+`FONO_WATCH_INTERVAL` seconds (default 3) and indexes only the paths whose size or
+mtime changed. `FONO_WATCH=0` turns it off. See `docs/decisions.md`.
+
+## 12. Integrations
+
+Integrations are optional and off until a credential exists on the machine. With
+no credential every endpoint below answers `409 provider_not_configured` with the
+exact steps to fix it, and every local feature keeps working.
+
+### Credentials
+
+Fono reads credentials from the environment, then from `integrations.json` in the
+Fono data directory (not the Vault, not the repository):
+
+| Provider | Environment | File key |
+| --- | --- | --- |
+| Notion | `FONO_NOTION_TOKEN` | `notion.token` |
+| Google | `FONO_GOOGLE_CLIENT_ID` | `google.client_id` |
+| Google | `FONO_GOOGLE_CLIENT_SECRET` | `google.client_secret` |
+| Google | `FONO_GOOGLE_REFRESH_TOKEN` | `google.refresh_token` |
+
+A credential is never stored in the database, written to a log line, put in an
+error message or returned by the API.
+
+### `GET /api/integrations`
+
+```json
+{
+  "providers": [
+    {
+      "provider": "notion",
+      "configured": false,
+      "source": null,
+      "missing": ["token"],
+      "fingerprint": null,
+      "setup_steps": ["Open https://www.notion.so/my-integrations …"],
+      "state": "unconfigured",
+      "last_error": null,
+      "last_checked_at": null,
+      "account_label": null
+    },
+    { "provider": "google_sheets", "missing": ["client_id", "client_secret", "refresh_token"], … }
+  ]
+}
+```
+
+`state` is `unconfigured`, `configured`, `connected` or `invalid` (the provider
+refused the credential). `fingerprint` is a short SHA-256 tag so two credentials
+can be told apart; it cannot be turned back into the secret.
+
+### Notion
+
+| Endpoint | Purpose |
+| --- | --- |
+| `GET /api/integrations/notion/pages?query=` | Pages the integration can see; `imported` marks the ones already local. |
+| `POST /api/integrations/notion/import` | `{"page_id", "folder_id"?, "replace"?}`. Writes `<title>.md`, copies attachments into `assets/`, records the mapping, job and logs. |
+| `POST /api/integrations/notion/export` | `{"item_id", "parent_page_id"}`. Creates a **new** Notion page; never edits an existing one. |
+
+A page that was already imported is refused with `409 already_imported`.
+`replace: true` overwrites the local file **after** copying it to
+`.fono/backups/<job id>/`.
+
+Block conversion covers headings, paragraphs, bulleted and numbered lists,
+to-dos, quotes, callouts, fenced code, dividers, images, bookmarks. Anything else
+(children pages, tables, toggles, columns, embeds, files, equations…) is listed in
+`unsupported_blocks`, counted in `warnings`, written into the file's frontmatter
+as `notion_unsupported: [...]`, and the job is marked `partial`. The conversion is
+not claimed to be lossless.
+
+### Google Sheets
+
+| Endpoint | Purpose |
+| --- | --- |
+| `GET /api/integrations/sheets/spreadsheets` | Spreadsheets the account can see. |
+| `GET /api/integrations/sheets/{id}/tabs` | Sheet (tab) names. |
+| `POST /api/integrations/sheets/import` | `{"spreadsheet_id", "sheet", "folder_id"?, "file_name"?, "replace"?}` → a local CSV. |
+| `POST /api/integrations/sheets/export` | `{"item_id", "spreadsheet_id", "sheet", "mode", "confirm_replace"?, "create_sheet"?}`. |
+
+`mode: "append"` adds rows below what is there. `mode: "replace"` overwrites the
+sheet and is refused with `400 replace_not_confirmed` unless `confirm_replace` is
+true; the sheet's previous values are saved in the job record first. Importing
+over an existing CSV is refused with `409 local_file_exists` unless `replace`.
+
+### History
+
+| Endpoint | Purpose |
+| --- | --- |
+| `GET /api/integrations/jobs?limit=&provider=` | Import and export history, newest first. |
+| `GET /api/integrations/jobs/{id}` | One job with its log lines. |
+| `GET /api/integrations/logs?limit=&level=` | Recent log lines across jobs. |
+| `GET /api/integrations/mappings?provider=` | Local item id ↔ Notion/Google resource. |
+| `GET /api/integrations/items/{id}/mappings` | The mappings for one item. |
+
+A job carries `status` (`queued`, `running`, `succeeded`, `partial`, `failed`),
+`summary`, `warnings`, `backup_path` and a `detail` object with the ids, counts,
+attachment names, unsupported blocks and, for a replaced sheet, the previous
+values.
+
+## 13. Backup, restore and recovery
+
+### `POST /api/backups`
+
+`{"destination": "/abs/empty/folder", "label": "manual"}`. With no destination
+Fono writes into `.fono/backups/<label>-<timestamp>/`. A destination that already
+has something in it is refused with `409 destination_not_empty`.
+
+A backup folder holds:
+
+```
+manifest.json     format, created_at, label, app version, vault name, schema
+                  version, file count, total bytes, database sha256, duration
+database.sqlite   a snapshot taken with SQLite's own backup API, safe while the
+                  server is running
+vault/            every file and folder of the Vault, without .fono
+```
+
+### `POST /api/backups/validate`
+
+`{"path": "…"}`. Reads only. Checks the manifest, the database checksum, SQLite's
+`PRAGMA integrity_check`, that the items table exists, and that the file count
+matches the manifest. Answers `{"valid": bool, "problems": [...], "warnings": [...],
+"manifest": {...}}`.
+
+### `POST /api/backups/restore`
+
+`{"path", "destination", "confirm_overwrite_active"?, "overwrite_destination"?}`.
+
+- The backup is validated first; an invalid one is `400 backup_invalid` and
+  nothing is written.
+- Restoring into the Vault that is open is `409 restore_over_active_vault` unless
+  `confirm_overwrite_active` is true.
+- A destination that already has files is `409 destination_not_empty` unless
+  `overwrite_destination` is true; nothing is deleted either way.
+- The restored database has its `vaults.root_path` rewritten to the destination,
+  so opening that folder finds the same vault, the same items and the same manual
+  page titles.
+
+### `GET /api/backups`
+
+The backups Fono made for this Vault, newest first, with each manifest.
+
+### `POST /api/recovery/rebuild-database`
+
+`{"path": "…"}` or nothing (the last open Vault). Moves a damaged database aside
+as `database.broken-<timestamp>.sqlite`, creates a new one, applies the
+migrations, and tells you to reopen the Vault so the files are rescanned. It does
+not need an open Vault: it is the endpoint you call when the database is the
+problem.
+
+## 14. Graph
+
+`GET /api/graph/overview?limit=300&focus_id=…`
+
+Returns `nodes` (id, title, name, rel_path, kind, degree), `edges` (source,
+target), `total_nodes`, `total_edges`, `returned_nodes`, `limit`, `truncated` and
+a readable `note`. The server caps the result, preferring the most connected pages
+and always including the focused page and its neighbours, because a few thousand
+nodes cannot be drawn usefully at once.
+
 ## Reserved for later phases
 
 These appear in the specification but are **not** implemented in Phase 1, so the

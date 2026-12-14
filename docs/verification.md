@@ -356,3 +356,363 @@ after layout.
   while a file is open, and by **Rescan Vault** otherwise.
 - Very large files: text editing stops at 5 MB (`FONO_MAX_EDIT_BYTES`), uploads
   at 25 MB (`FONO_MAX_UPLOAD_BYTES`).
+
+## 6. Phase 3 verification
+
+Everything below was run against a real server on a Vault built for the purpose:
+300 generated Markdown notes plus a folder-backed project page, an `index.md`
+page, a CSV and a few fixed pages. **320 items, 320 search rows.**
+
+### Test suite
+
+`python -m pytest` - **190 tests, all passing, 13.4 s.**
+New in this phase: `test_search_api.py` (14), `test_pages_api.py` (13),
+`test_tags_and_library_api.py` (11), `test_watcher.py` (8), `test_rebuild.py` (6).
+
+### Search
+
+```
+GET /api/search?q=meridian&page_size=3
+200 match: "meridian"* total: 22  3 ms
+   -2.5333  Notes/Section 0/Note 002.md  '\n# Note 002\n\nThis page talks about <mark>meridian</mark> and the shared word lan'
+   -2.5333  Notes/Section 0/Note 016.md  '\n# Note 016\n\nThis page talks about <mark>meridian</mark> and the shared word lan'
+   -2.5333  Notes/Section 1/Note 030.md  '\n# Note 030\n\nThis page talks about <mark>meridian</mark> and the shared word lan'
+```
+
+- Prefix: `q=merid` -> `"merid"*`, 22 hits, 3 ms.
+- Phrase: `q="shared word"` -> `"shared word"`, 300 hits, 5 ms.
+- FTS syntax typed by a user: `q=AND OR ( ) *` -> `"AND"* AND "OR"*`, 22 hits, 3 ms,
+  no error. The query is rebuilt from quoted tokens, so it cannot be injected.
+- CSV cell values: `q=herbert&type=csv` -> `Tables/Books.csv`.
+- A word that exists nowhere returns `total: 0` with an empty list, not an error.
+
+### Filters
+
+```
+q=lantern                      -> 300 hits
+q=lantern&tag=group3           ->  60 hits
+```
+
+### Links and backlinks
+
+```
+outgoing: [('Alpha%20000.md', False), ('Projects Alpha', True)]
+backlinks on the target: ['Index.md']
+target page: {"title": "Projects Alpha", "title_source": "derived",
+              "is_folder_page": true, "index_item_id": "…"}
+```
+
+The first link is reported as unresolved because a URL-encoded file name is not
+a path Fono resolves; it is kept and shown as unresolved rather than dropped.
+
+### Saving updates the index without a rescan
+
+```
+before: 0 hits for "zeppelin"
+PUT /api/files/{id}/content  200  save 7 ms
+after:  1 hit  ['Notes']  search 2 ms
+```
+
+The folder page is the hit because `Notes/Index.md` is that folder's page and
+the page carries the text.
+
+### The watcher notices changes made outside Fono
+
+```
+file created outside the app -> watcher picked it up: ['Notes/Outside.md']
+file deleted outside the app -> hits after deletion: 0
+```
+
+Both were picked up by the 3 second poller with no request to the app. The test
+suite also proves the same path through `POST /api/watcher/tick` and through the
+interval alone (`test_the_poller_picks_changes_up_on_its_own`).
+
+### A rebuild reproduces the index
+
+```
+POST /api/index/rebuild
+200 {"items": 320, "pages": 302, "links": 1, "tags": 6, "fts_rows": 320,
+     "manual_metadata_restored": 1, "duration_ms": 77}   168 ms
+same result set: True (200 ids compared, page_size=200)
+```
+
+A manual page title survives the rebuild:
+
+```
+PATCH /api/pages/{id} {"title": "Index page"}
+200 {"title": "Index page", "title_source": "manual", "is_folder_page": true, …}
+after rebuild: "Index page" manual
+```
+
+### Timings on this Vault (320 items)
+
+| Action | Time |
+| --- | --- |
+| Open the Vault and index 319 files | 110 ms (scan itself 11 ms) |
+| Search | 2-5 ms |
+| Save and re-index one page | 7 ms |
+| Full rebuild (reconcile + every derived table) | 168 ms |
+| Watcher poll of 319 files | single-digit ms |
+
+### Interface
+
+`node phase3-ui.mjs` drives the real app in real Chrome: **18 of 18 checks**.
+Search with `<mark>` snippets and a count, the tag filter narrowing the same
+query, the page panel (title, frontmatter tag, backlinks, subpages, links out),
+following a `[[wiki link]]` from the preview, starring a page (it appears in
+Favourites), the Recent list filling as pages are opened, a title override
+showing as "Title set in Fono", creating a page from a template, the rebuild
+button reporting counts, and no console errors. Screenshots:
+`shot3-search.png`, `shot3-page-panel.png`, `shot3-mobile.png` (390x844).
+
+The Phase 1 and Phase 2 browser scripts were re-run as a regression: 21/21 and
+18/18 still pass.
+
+### What does not work yet
+
+- Search has no fuzzy matching, stemming or ranking by recency. A typo returns
+  nothing.
+- No `OR` search, no field-specific syntax (`tag:` typed into the box is searched
+  for as a word, not interpreted). The filters are the way to narrow.
+- Links inside a CSV or an HTML file are not extracted; only Markdown links and
+  `[[wiki links]]` are.
+- A URL-encoded relative link (`Alpha%20000.md`) is not resolved.
+- Renaming a file does not rewrite links that point at it, so a rename can leave
+  backlinks pointing at a name that no longer exists.
+- The watcher polls every 3 seconds, so an external change can take up to that
+  long to appear. A very large Vault makes each poll more expensive.
+- Templates are plain text substitution only: no prompts, no per-template
+  folders, no date formats other than `YYYY-MM-DD` and `HH:MM`.
+- The page cover is a stored path; Fono shows it in the panel but does not render
+  a cover banner in the editor yet.
+
+## 7. Phase 4 verification
+
+Everything here ran with **no credentials and no network**: a fake transport that
+speaks the same HTTP shapes as Notion and Google drives the whole import and export
+path, and the CSV paths run against real files in a real Vault.
+
+### Test suite
+
+`python -m pytest` - **206 tests, all passing, 17.8 s.**
+New in this phase: `test_integrations_api.py` (16 tests).
+
+### Credential states
+
+```
+GET /api/integrations
+200 {"providers": [
+  {"provider": "notion", "configured": false, "missing": ["token"], "state": "unconfigured",
+   "setup_steps": [5 steps]},
+  {"provider": "google_sheets", "configured": false,
+   "missing": ["client_id", "client_secret", "refresh_token"], "state": "unconfigured",
+   "setup_steps": [7 steps]}]}
+```
+
+With `FONO_NOTION_TOKEN` set the same call answers `configured: true`,
+`source: "environment"`, `fingerprint: "…"` (8 characters), and the token value
+appears nowhere in the response - the test asserts the response keys exactly.
+
+`POST /api/integrations/notion/import` with no credential: `409
+provider_not_configured` plus the steps. With a token the provider refuses: `401
+invalid_credentials`, and the provider row records `state: invalid` with the
+readable message.
+
+### Notion import through the fake provider
+
+```
+POST /api/integrations/notion/import {"page_id": "page-1"}
+200 item: Trip-plan.md
+    file starts with: notion_id: page-1 / notion_url / notion_edited
+    body: "# Trip plan", "Two weeks in Cairo.", "- Pack light"
+    image block copied into assets/, reference rewritten to assets/…
+    unsupported_blocks: [{"type": "table"}, {"type": "child_database"}]
+    warnings: 2
+job: status "partial", direction "import", detail.external_id "page-1",
+     detail.converted_blocks 4, log line "2 block(s) could not be converted: table, child_database"
+mapping: provider notion, external_type page, external_id page-1, local_item_id …
+search "cairo": the imported page is the only hit, straight away
+```
+
+Importing the same page again: `409 already_imported`. With `replace: true`:
+`200`, `backup_path: .fono/backups/<job>/Trip-plan.md`, the backup still contains
+the user's own edit, and the local file carries the new Notion text.
+
+### Notion export
+
+```
+POST /api/integrations/notion/export {"item_id": "…", "parent_page_id": "parent-page"}
+200 {"external_id": "exported-page-1", "url": "https://notion.so/exported-page-1", "blocks": 1}
+sent: {"parent": {"page_id": "parent-page"}, "children": [{"type": "heading_1", …}]}
+job: status "succeeded", direction "export"
+```
+
+A CSV is refused with `400 not_markdown`.
+
+### Google Sheets against real CSV files
+
+```
+POST /api/integrations/sheets/import {"spreadsheet_id": "sheet-1", "sheet": "Sheet1"}
+200 rows: 2   ->  the file on disk is exactly "a,b\n1,2\n"
+mapping: external_id "sheet-1!Sheet1"
+
+importing again: 409 local_file_exists, the local file is untouched
+with replace: true: 200, backup contains "99,100", the file is "a,b\n1,2\n" again
+
+POST /api/integrations/sheets/export (append)
+200 mode "append", the provider received [["title","author"],["Dune","Herbert"]]
+
+POST /api/integrations/sheets/export mode "replace" without confirm_replace
+400 replace_not_confirmed, and the provider was not called
+with confirm_replace: true
+200, job detail.previous_values == [["a","b"],["1","2"]]
+```
+
+`rows_to_csv`/`csv_to_rows` round-trip a value containing quotes and a newline
+unchanged.
+
+### Interface
+
+`node phase4-ui.mjs` in real Chrome: **10 of 10 checks.** Both providers listed and
+marked "Not configured", the missing fields named, 5 and 7 setup steps available,
+every import/export button disabled until configured, no token-shaped string
+anywhere on the screen, local browsing and search still working with no
+credentials, the screen fitting a 390x844 phone, and no console errors.
+Screenshot: `shot4-integrations.png`, `shot4-mobile.png`.
+
+### What could only be written, not exercised
+
+- **A real Notion workspace.** Every Notion call was answered by the fake
+  transport. The request shapes follow the official API (`/v1/search`,
+  `/v1/blocks/{id}/children`, `POST /v1/pages`, `Notion-Version: 2022-06-28`), but
+  no live token was used, so the live behaviour of pagination, rate limits, block
+  payload differences and pre-signed attachment URLs is unverified.
+- **A real Google account.** The OAuth token exchange, Drive listing, values read
+  and write, and `batchUpdate` addSheet were exercised only through the fake
+  transport. Scopes, quota errors and a real refresh token were not tested.
+- **A real OAuth client.** Fono does not run a browser OAuth flow: the refresh
+  token has to be created by the user once (steps in the README). That flow is
+  documented, not automated.
+- Notion databases, tables, toggles, child pages and synced blocks are reported as
+  unsupported, not converted.
+- No two-way sync, no conflict comparison beyond the replace flags, and no
+  scheduled sync: all three are listed as later work in the specification.
+
+## 8. Phase 5 verification
+
+### The large Vault
+
+`scripts/measure_phase5.py` builds a Vault of **3,000 Markdown files in folders up
+to six levels deep**, one folder holding **320 files**, and a **2,000-row CSV**:
+**7,836 indexed items**. It starts a real uvicorn process, measures, and prints
+JSON. Medians of five runs unless stated.
+
+| Measurement | Before | After |
+| --- | --- | --- |
+| Cold open, first ever index (7,836 items) | 10,749 ms | **9,176 ms** |
+| Of which the filesystem scan | 316 ms | 317 ms |
+| Warm open, index already complete | **15,969 ms** | **256 ms** |
+| Search "lantern" (3,000 hits) | 17.7 ms | 17.6 ms |
+| Search "meridian" (150 hits) | 5.4 ms | 5.5 ms |
+| Folder listing, 320-item folder, page 1 | 3.3 ms | 3.4 ms |
+| Folder listing, deep page (page 6) | 3.7 ms | 3.8 ms |
+| Full rebuild index (median of 3) | 22,237 ms | **19,143 ms** |
+| Of which the derived tables | 10,984 ms | **9,391 ms** |
+| Memory after open (RSS) | 80.7 MB | 80.9 MB |
+| Memory after the work (RSS) | 105.4 MB | 100.4 MB |
+| Backup of the whole Vault | 582 ms | 585 ms |
+
+### What the numbers showed, and what was changed
+
+1. **Warm open was slower than a cold open** (15.9 s against 10.7 s). Opening
+   rebuilt every derived table. It now derives only items with no search row.
+2. **The "what is missing" check was itself the bug.** It joined `items` to
+   `items_fts` on `item_id`, which FTS5 stores as UNINDEXED, so every item scanned
+   the whole virtual table: 15,812 ms to derive zero rows. Two linear reads and a
+   Python set difference replaced it.
+3. **`csv_to_text` was quadratic.** It summed the cell list on every character of
+   the file (37.7 million calls for one 2,000-row CSV). It now keeps a running
+   total. A profile of `rebuild_derived` showed it taking 9.2 s of a 19.4 s rebuild.
+4. **Per-item overhead in a batch.** The tag orphan sweep ran once per item (a full
+   scan of the tag table each time); tag ids and folder-page lookups are now cached
+   across the batch, and the sweep runs once.
+
+What is left: a first index of 3,000 files still takes about 9 s, and that is now
+dominated by writing 7,836 FTS5 rows (about 1.2 ms each) and parsing each file.
+Splitting that work across threads, or indexing lazily as files are opened, would
+change the architecture and the guarantee that a search sees everything.
+
+### Backup, restore and recovery, run for real
+
+```
+POST /api/backups {"destination": "/tmp/backup-1"}
+201 {"path": "/tmp/backup-1", "files_copied": 9,
+     "manifest": {"files": 9, "bytes": 681, "schema_version": 3,
+                  "database": {"present": true, "sha256": "…"}}}
+
+POST /api/backups/validate {"path": "/tmp/backup-1"}
+200 {"valid": true, "problems": [], "warnings": []}
+
+# a truncated database
+POST /api/backups/validate -> {"valid": false, "problems": ["The database checksum does not match the manifest."]}
+POST /api/backups/restore  -> 400 backup_invalid, and the destination is not created
+
+# restore into a fresh location, then open it
+POST /api/backups/restore {"path": "/tmp/backup-4", "destination": "/tmp/restored-vault"}
+200 {"files_restored": 9, "database_restored": "…/.fono/database.sqlite"}
+POST /api/vault/open {"path": "/tmp/restored-vault"} -> 200
+GET  /api/search?q=ideas -> the page, with page.title "Idea garden" and
+                            title_source "manual" (the title set before the backup)
+
+# the active Vault is protected
+POST /api/backups/restore {"path": …, "destination": "<the open Vault>"}
+409 restore_over_active_vault
+with confirm_overwrite_active: true -> 200, "restored_over_active_vault": true
+
+# a non-empty destination is protected
+POST /api/backups/restore {"path": …, "destination": "<folder with files>"}
+409 destination_not_empty, and the existing file is unchanged
+
+# the database is not the data
+rm .fono/database.sqlite
+POST /api/recovery/rebuild-database -> 200
+POST /api/vault/open -> 200, scan.scanned 14
+GET  /api/search?q=programming -> Programming.md
+GET  /api/index/status -> items 14, fts_rows 14
+```
+
+A damaged database (`echo 'not a database' > .fono/database.sqlite`) is moved
+aside as `database.broken-<timestamp>.sqlite` and the Vault reopens with a working
+index.
+
+### Interface
+
+`node phase5-ui.mjs` in real Chrome: **14 of 14 checks.** `Ctrl+K` opens the
+command palette with 11 commands, typing filters them, arrow keys move the
+selection, Enter runs the selected command and opens the graph; the graph draws
+nodes and edges and states what it capped; typing a page name finds pages through
+the search index; the backup screen opens, "Back up now" writes a backup that
+appears in the list; a dashboard chip hides a section; the CSV grid lists its
+columns and a hidden column reduces the rendered cells without touching the file;
+the graph fits a 390x844 phone; no console errors. Screenshots:
+`shot5-graph.png`, `shot5-backup.png`, `shot5-csv.png`, `shot5-mobile-graph.png`.
+
+The Phase 3 and Phase 4 browser scripts were re-run against this build: 18/18 and
+10/10.
+
+### What does not work yet
+
+- A first index of a few thousand files is still ~9 s, and the whole Vault is
+  indexed before the first search returns.
+- Backups are manual only: there is no automatic backup schedule and no retention
+  policy yet, and a backup copies the whole Vault rather than only what changed.
+- Restore replaces files; it does not merge, and it does not delete files in the
+  destination that the backup did not contain (it says so in the response).
+- The graph has no zoom, pan, drag or filtering by folder or tag, and beyond the
+  cap the omitted nodes are simply absent.
+- Dashboard customization is section visibility only: no reordering, no saved
+  layouts per device, and no custom widgets.
+- The CSV grid hides columns as a view setting; it does not remember the choice
+  between files or sessions, and it has no frozen header row on a very wide table.
+- The command palette searches pages, not file contents beyond the title and
+  snippet the search index returns, and it has no recent-command memory.

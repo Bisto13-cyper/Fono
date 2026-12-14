@@ -19,6 +19,10 @@ export function createCsvEditor({ initial = '', onChange, onSave }) {
     hadBom: parsed.hadBom,
     filter: '',
     sort: null, // { column, direction }
+    // Columns hidden from the grid. This is a view setting: the file keeps
+    // every column, and "Show all" brings them back.
+    hidden: new Set(),
+    columnFilter: '',
   };
 
   const element = document.createElement('div');
@@ -95,6 +99,12 @@ export function createCsvEditor({ initial = '', onChange, onSave }) {
   });
   toolbar.append(filterInput);
 
+  const columnBar = document.createElement('div');
+  columnBar.className = 'csv-column-bar';
+  columnBar.setAttribute('role', 'group');
+  columnBar.setAttribute('aria-label', 'Show or hide columns');
+  element.insertBefore(columnBar, gridWrap);
+
   function columnCount() {
     return Math.max(1, state.rows[0] ? state.rows[0].length : 1);
   }
@@ -162,6 +172,7 @@ export function createCsvEditor({ initial = '', onChange, onSave }) {
     headRow.append(corner);
 
     for (let column = 0; column < columns; column += 1) {
+      if (state.hidden.has(column)) continue;
       const th = document.createElement('th');
       const cellWrap = document.createElement('div');
       cellWrap.className = 'csv-head-cell';
@@ -221,6 +232,15 @@ export function createCsvEditor({ initial = '', onChange, onSave }) {
             label: 'Move column right',
             disabled: column === columns - 1,
             onSelect: () => moveColumn(column, 1),
+          },
+          'separator',
+          {
+            label: 'Hide this column',
+            disabled: columns - state.hidden.size <= 1,
+            onSelect: () => {
+              state.hidden.add(column);
+              render();
+            },
           },
           'separator',
           {
@@ -300,6 +320,7 @@ export function createCsvEditor({ initial = '', onChange, onSave }) {
       tr.append(indexCell);
 
       for (let column = 0; column < columns; column += 1) {
+        if (state.hidden.has(column)) continue;
         const td = document.createElement('td');
         const cell = document.createElement('textarea');
         cell.className = 'csv-cell';
@@ -337,7 +358,43 @@ export function createCsvEditor({ initial = '', onChange, onSave }) {
       table.querySelectorAll('textarea.csv-cell').forEach(autoGrow);
     });
 
-    status.textContent = `${state.rows.length - 1} row(s) · ${columns} column(s) · delimiter "${state.delimiter === '\t' ? 'tab' : state.delimiter}"${
+    columnBar.textContent = '';
+    const label = document.createElement('span');
+    label.className = 'csv-column-label';
+    label.textContent = 'Columns:';
+    columnBar.append(label);
+    for (let column = 0; column < columns; column += 1) {
+      const chip = document.createElement('button');
+      chip.type = 'button';
+      chip.className = `chip${state.hidden.has(column) ? '' : ' chip-active'}`;
+      chip.textContent = state.rows[0][column] || `Column ${column + 1}`;
+      chip.setAttribute('aria-pressed', state.hidden.has(column) ? 'false' : 'true');
+      chip.title = state.hidden.has(column) ? 'Hidden: click to show' : 'Shown: click to hide';
+      chip.disabled = !state.hidden.has(column) && columns - state.hidden.size <= 1;
+      chip.addEventListener('click', () => {
+        if (state.hidden.has(column)) state.hidden.delete(column);
+        else state.hidden.add(column);
+        render();
+      });
+      columnBar.append(chip);
+    }
+    if (state.hidden.size) {
+      const showAll = document.createElement('button');
+      showAll.type = 'button';
+      showAll.className = 'btn btn-ghost csv-show-all';
+      showAll.textContent = 'Show all';
+      showAll.addEventListener('click', () => {
+        state.hidden.clear();
+        render();
+      });
+      columnBar.append(showAll);
+    }
+
+    const hiddenNote = state.hidden.size ? ` · ${state.hidden.size} column(s) hidden` : '';
+    const filterNote = state.filter
+      ? ` · filter shows ${indexes.length} of ${state.rows.length - 1}`
+      : '';
+    status.textContent = `${state.rows.length - 1} row(s) · ${columns} column(s)${hiddenNote}${filterNote} · delimiter "${state.delimiter === '\t' ? 'tab' : state.delimiter}"${
       state.filter ? ` · filtered` : ''
     }`;
   }

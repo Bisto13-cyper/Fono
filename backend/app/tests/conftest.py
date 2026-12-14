@@ -25,6 +25,8 @@ def settings(tmp_path: Path) -> Settings:
         max_page_size=500,
         trash_retention_days=30,
         scan_on_open=True,
+        # Tests drive the watcher explicitly through /api/watcher/tick.
+        watch_enabled=False,
     )
 
 

@@ -7,6 +7,121 @@ a fast, safe file manager and (from Phase 2) editors on top of it.
 The Arabic README is the primary one: [`README.md`](README.md). This file is the
 English version of the same instructions.
 
+## Running Fono locally (0.5.0)
+
+Requirements: Python 3.10 or newer. No Node, no build step, no CDN, no network
+connection: the frontend is plain ES modules served by the same process.
+
+```bash
+# once
+python3 -m venv .venv
+. .venv/bin/activate            # Windows: .venv\Scripts\activate
+pip install -r requirements.txt
+
+# every time
+python -m uvicorn app.main:app --app-dir backend --host 127.0.0.1 --port 8000
+```
+
+Then open http://127.0.0.1:8000 and choose a folder to open as your Vault.
+
+On Windows PowerShell the same two commands work as written; in CMD run
+`.venv\Scripts\activate.bat` instead of the `. .venv/bin/activate` line.
+
+- The server binds to 127.0.0.1 only. It is not reachable from another machine.
+- Data lives in `~/.local/share/fono` on Linux, `~/Library/Application Support/fono`
+  on macOS and `%APPDATA%\fono` on Windows. Set `FONO_DATA_DIR` to move it.
+- Your files stay where they are. Fono keeps `.fono/` inside the Vault for the
+  index, templates, backups and trash.
+- Settings that matter: `FONO_DATA_DIR`, `FONO_WATCH` (0 turns the watcher off),
+  `FONO_WATCH_INTERVAL` (seconds), and the integration credentials from the
+  previous section.
+- Tests: `pip install -r requirements-dev.txt` then `python -m pytest` from the
+  `backend` folder (218 tests).
+
+### Backup, restore and recovery
+
+**Backup & restore** in the sidebar makes a backup (inside `.fono/backups` or in a
+folder you choose), validates one, and restores one into a folder you choose. A
+backup holds a manifest with checksums, a consistent copy of the database, and a
+copy of every file. Restoring over the open Vault needs an explicit confirmation.
+
+If the database itself is damaged or deleted, the files are still the truth:
+`POST /api/recovery/rebuild-database` moves the old database aside and builds a
+fresh one, then reopening the Vault rescans every file.
+
+### Keyboard
+
+`Ctrl+K` (or `Cmd+K` on a Mac) opens the command palette: every action, every view
+and every page. Arrow keys move, Enter runs, Escape closes.
+
+
+## Integrations (0.4.0)
+
+Notion and Google Sheets are optional. Fono never asks for a token in the app:
+you create the credential yourself, once, and Fono only reports whether it found
+one.
+
+### Notion
+
+1. Open https://www.notion.so/my-integrations and create a new **Internal**
+   integration.
+2. Copy its **Internal Integration Secret**.
+3. In Notion, open the page you want to import, choose **… → Connections** and add
+   your integration. Without this, Notion answers 404 for that page.
+4. Put the secret in an environment variable `FONO_NOTION_TOKEN`, or create
+   `integrations.json` in the Fono data directory with
+   `{"notion": {"token": "…"}}`.
+5. Restart Fono and open **Integrations**: it should say *Configured*.
+
+Data directory: `~/.local/share/fono` on Linux, `~/Library/Application Support/fono`
+on macOS, `%APPDATA%\fono` on Windows.
+
+### Google Sheets
+
+1. Open https://console.cloud.google.com/ and create (or pick) a project.
+2. Enable the **Google Sheets API** and the **Google Drive API**.
+3. Configure the OAuth consent screen (External, Testing) and add your own account
+   as a test user.
+4. Create **OAuth client credentials → Desktop app**, then copy the client id and
+   client secret.
+5. Create a refresh token once, with the scopes
+   `https://www.googleapis.com/auth/spreadsheets` and
+   `https://www.googleapis.com/auth/drive.readonly`.
+6. Put the three values in `FONO_GOOGLE_CLIENT_ID`,
+   `FONO_GOOGLE_CLIENT_SECRET` and `FONO_GOOGLE_REFRESH_TOKEN`, or under `"google"`
+   in `integrations.json`.
+7. Restart Fono and check **Integrations**.
+
+`integrations.json` lives outside the Vault and outside this repository, so it is
+never committed. Never put a token in a file inside the Vault.
+
+### What the buttons do
+
+**Import** brings a Notion page in as Markdown, with its images copied into
+`assets/`, and reports any block it could not convert. **Export** always creates a
+new Notion page. A sheet import writes a CSV; a CSV export appends to a sheet, or
+replaces it only after you confirm, and the old values are kept in the job record.
+Replacing a local file always keeps a backup in `.fono/backups/`.
+
+
+## Pages, tags, links and search (0.3.0)
+
+- **Search everything** from the box in the top bar (`Ctrl/Cmd+K`): titles,
+  Markdown and text content, CSV cells, tags and paths. Results show the matched
+  words in place with a snippet and the file path.
+- **Filters**: this folder, file type, last 7/30/365 days, and tags.
+- **Pages** have a title, an optional icon and cover, and appear in a sidebar
+  panel with their tags, subpages, backlinks and links out. A folder with an
+  `index.md` is one page.
+- **Tags** come from a file's `tags: [a, b]` frontmatter and can be added in the
+  app.
+- **Favourites** and **Recent** sit in the sidebar.
+- **Templates** live in `.fono/templates`; use **From template** in the toolbar.
+- **The index looks after itself**: a background poller picks up files changed
+  outside Fono every few seconds. **Rebuild index** in the sidebar throws the
+  index away and rebuilds it from the files if anything looks wrong.
+
+
 ## What this release contains
 
 Phase 0 (design), Phase 1 (core foundation and file manager) and Phase 2 (the editors).

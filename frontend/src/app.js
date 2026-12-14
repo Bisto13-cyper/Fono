@@ -20,6 +20,28 @@ import { promptDialog, confirmDialog, folderPickerDialog } from './components/di
 import { toast, toastError } from './components/toast.js';
 import { setupShell } from './layouts/shell.js';
 import { EditorPanel } from './pages/editor-panel.js';
+import { createSearchBar } from './components/search-bar.js';
+import { renderSearchResults } from './pages/search-view.js';
+import { renderLibraryPanel } from './components/library-panel.js';
+import { templatePickerDialog } from './components/template-picker.js';
+import { CommandPalette } from './components/command-palette.js';
+import { renderGraph } from './pages/graph-view.js';
+import {
+  renderBackups,
+  askBackupDestination,
+  askRestoreDestination,
+  askBackupPath,
+  confirmRestoreOverActive,
+  backupResultToast,
+} from './pages/backup-view.js';
+import {
+  renderIntegrations,
+  integrationsError,
+  askNotionImport,
+  askNotionExport,
+  askSheetImport,
+  askCsvExport,
+} from './pages/integrations-view.js';
 
 const els = {
   app: document.getElementById('app'),
@@ -32,7 +54,20 @@ const els = {
   editor: document.getElementById('editor'),
   navTrash: document.getElementById('nav-trash'),
   navRescan: document.getElementById('nav-rescan'),
+  navRebuild: document.getElementById('nav-rebuild'),
+  navIntegrations: document.getElementById('nav-integrations'),
+  navGraph: document.getElementById('nav-graph'),
+  navBackups: document.getElementById('nav-backups'),
+  dashToggles: document.getElementById('dash-toggles'),
+  dashboard: document.getElementById('dashboard-toggles'),
   navSwitch: document.getElementById('nav-switch'),
+  indexStatus: document.getElementById('index-status'),
+  searchHost: document.getElementById('topbar-search'),
+  searchFilters: document.getElementById('search-filters'),
+  searchToggle: document.getElementById('search-toggle'),
+  favorites: document.getElementById('favorites-list'),
+  recent: document.getElementById('recent-list'),
+  tags: document.getElementById('tags-list'),
 };
 
 let treeVersion = 0;
@@ -42,6 +77,20 @@ let shell = null;
 
 const editorPanel = new EditorPanel({
   host: els.editor,
+  pageApi: {
+    getPage: (id) => api.getPage(id),
+    patchPage: (id, patch) => api.patchPage(id, patch),
+    addFavorite: (id) => api.addFavorite(id),
+    removeFavorite: (id) => api.removeFavorite(id),
+    addTag: (id, name) => api.addTag(id, name),
+    removeTag: (id, tagId) => api.removeTag(id, tagId),
+    listTags: () => api.listTags(),
+  },
+  onOpenItem: async (entry) => {
+    const full = await api.getItem(entry.id).catch(() => null);
+    if (full) await openInEditor(full);
+  },
+  onLibraryChanged: () => actions.loadLibrary(),
   onClose: async () => {
     setState({ editorOpen: false });
     await actions.loadFiles({ folderId: state.folderId, page: state.page });
@@ -49,6 +98,22 @@ const editorPanel = new EditorPanel({
   onSaved: () => {
     // The list shows size and modified date, so keep it in step with saves.
     actions.loadFiles({ folderId: state.folderId, page: state.page, keepSelection: true });
+    actions.loadLibrary();
+  },
+});
+
+const searchBar = createSearchBar({
+  host: els.searchHost,
+  filtersHost: els.searchFilters,
+  getFilters: () => state.search.filters,
+  getFolderName: () => (state.folder && state.folder.name) || 'this folder',
+  onSearch: (value) => runSearch(value, 1),
+  onClear: () => {
+    actions.clearSearch();
+    if (state.vault) actions.loadFiles({ folderId: state.folderId, page: 1 });
+  },
+  onFilters: (patch) => {
+    actions.setSearchFilters(patch);
   },
 });
 
@@ -65,6 +130,366 @@ actions.setRefreshHook(async () => {
   treeVersion += 1;
   await tree.reload();
 });
+
+async function runSearch(query, page = 1) {
+  if (!state.vault) return;
+  await actions.search(query, { page });
+  searchBar.renderFilters();
+}
+
+async function handleSearchOpen(hit) {
+  if (hit.kind === 'folder') {
+    await actions.loadFiles({ folderId: hit.id, page: 1 });
+    return;
+  }
+  const item = await api.getItem(hit.id).catch(() => null);
+  if (item) await openInEditor(item);
+}
+
+async function handleTagFilter(name) {
+  const active = state.search.filters.tag === name;
+  if (active) {
+    await actions.setSearchFilters({ tag: null });
+    if (!state.search.q) return;
+    await runSearch(state.search.q, 1);
+    return;
+  }
+  await actions.setSearchFilters({ tag: name });
+  const query = state.search.q || '';
+  searchBar.setValue(query);
+  await runSearch(query, 1);
+}
+
+const palette = new CommandPalette({
+  getActions: () => [
+    { label: 'New file', hint: 'Create a file in this folder', run: handleNewFile },
+    { label: 'New folder', hint: 'Create a folder here', run: handleNewFolder },
+    { label: 'New page from template', hint: 'Templates', run: handleNewFromTemplate },
+    { label: 'Search this Vault', hint: 'Full-text search', run: () => searchBar.focus() },
+    { label: 'Open the graph', hint: 'Links between pages', run: openGraph },
+    { label: 'Backup and restore', hint: 'Copy or restore this Vault', run: openBackups },
+    { label: 'Rebuild index', hint: 'Re-derive search, tags and links', run: handleRebuildIndex },
+    { label: 'Rescan Vault', hint: 'Pick up external changes now', run: handleRescan },
+    { label: 'Integrations', hint: 'Notion and Google Sheets', run: openIntegrations },
+    { label: 'Trash', hint: 'Deleted files', run: () => actions.loadTrash(1) },
+    { label: 'Change Vault', hint: 'Open another folder', run: handleSwitchVault },
+  ],
+  onOpenItem: async (entry) => {
+    if (entry.isFolder) {
+      await actions.loadFiles({ folderId: entry.id, page: 1 });
+      return;
+    }
+    const item = await api.getItem(entry.id).catch(() => null);
+    if (item) await openInEditor(item);
+  },
+});
+
+async function openGraph(focusId = null) {
+  if (state.editorOpen) {
+    const closed = await editorPanel.close();
+    if (!closed) return;
+  }
+  setState({ mode: 'graph', graph: { ...state.graph, focusId } });
+  await loadGraph(focusId);
+}
+
+async function loadGraph(focusId = state.graph.focusId) {
+  try {
+    const data = await api.graph({ limit: 300, focus_id: focusId || undefined });
+    setState({ graph: { data, error: null, focusId } });
+  } catch (error) {
+    setState({ graph: { data: null, error: error.message, focusId } });
+  }
+}
+
+async function openBackups() {
+  if (state.editorOpen) {
+    const closed = await editorPanel.close();
+    if (!closed) return;
+  }
+  setState({ mode: 'backups' });
+  await loadBackups();
+}
+
+async function loadBackups() {
+  try {
+    const data = await api.listBackups();
+    setState({ backups: { data, error: null } });
+  } catch (error) {
+    setState({ backups: { data: null, error: error.message } });
+  }
+}
+
+async function handleCreateBackup() {
+  await runBackup(null);
+}
+
+async function handleCreateBackupElsewhere() {
+  const destination = await askBackupDestination();
+  if (destination === null || !destination.trim()) return;
+  await runBackup(destination.trim());
+}
+
+async function runBackup(destination) {
+  await withBusy(async () => {
+    const result = await api.createBackup({
+      destination: destination || undefined,
+      label: 'manual',
+    });
+    backupResultToast(result, 'backup');
+    await loadBackups();
+    if (destination) {
+      // A backup outside .fono/backups is still this Vault's backup: show it.
+      const current = state.backups.data || { backups: [], root: '' };
+      setState({
+        backups: {
+          data: {
+            backups: [
+              {
+                path: result.path,
+                name: result.path.split('/').pop(),
+                manifest: result.manifest,
+                valid: true,
+              },
+              ...current.backups,
+            ],
+            root: current.root,
+          },
+          error: null,
+        },
+      });
+    }
+    return result;
+  });
+}
+
+async function runRestore(path) {
+  const destination = await askRestoreDestination();
+  if (destination === null) return;
+  const target = destination.trim();
+  if (!target) {
+    toast('Give the folder to restore into.', 'warn');
+    return;
+  }
+  const overActive =
+    state.vault && target.replace(/\/+$/, '') === state.vault.root_path.replace(/\/+$/, '');
+  let confirmed = false;
+  if (overActive) {
+    confirmed = await confirmRestoreOverActive();
+    if (!confirmed) return;
+  }
+  await withBusy(async () => {
+    const result = await api.restoreBackup({
+      path,
+      destination: target,
+      confirm_overwrite_active: confirmed,
+      overwrite_destination: confirmed,
+    });
+    backupResultToast(result, 'restore');
+    await loadBackups();
+    return result;
+  });
+}
+
+async function handleRestoreFrom() {
+  const path = await askBackupPath();
+  if (path === null || !path.trim()) return;
+  const report = await withBusy(() => api.validateBackup(path.trim()));
+  if (!report) return;
+  if (!report.valid) {
+    toast(`That backup did not validate: ${report.problems.join(' ')}`, 'error', 8000);
+    return;
+  }
+  await runRestore(path.trim());
+}
+
+async function handleValidateBackup(path) {
+  const target = path || (await askBackupPath());
+  if (!target) return;
+  const report = await withBusy(() => api.validateBackup(target.trim()));
+  if (!report) return;
+  if (report.valid) {
+    toast(`Backup is valid: ${report.manifest.files} files, schema ${report.manifest.schema_version}.`);
+  } else {
+    toast(`Invalid: ${report.problems.join(' ')}`, 'error', 8000);
+  }
+}
+
+function renderDashboardToggles() {
+  if (!els.dashToggles) return;
+  els.dashToggles.textContent = '';
+  const sections = [
+    ['favorites', 'Favourites'],
+    ['recent', 'Recent'],
+    ['tags', 'Tags'],
+    ['index', 'Index status'],
+  ];
+  for (const [key, label] of sections) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = `chip${state.dashboard.sections.includes(key) ? ' chip-active' : ''}`;
+    button.textContent = label;
+    button.setAttribute('aria-pressed', state.dashboard.sections.includes(key) ? 'true' : 'false');
+    button.addEventListener('click', () => {
+      const current = state.dashboard.sections;
+      const next = current.includes(key)
+        ? current.filter((entry) => entry !== key)
+        : [...current, key];
+      setState({ dashboard: { sections: next } });
+      actions.savePrefs({ dashboardSections: next });
+      applyDashboardVisibility();
+    });
+    els.dashToggles.append(button);
+  }
+}
+
+function applyDashboardVisibility() {
+  const sections = state.dashboard.sections;
+  const map = {
+    favorites: 'favorites-list',
+    recent: 'recent-list',
+    tags: 'tags-list',
+    index: 'index-status',
+  };
+  for (const [key, id] of Object.entries(map)) {
+    const node = document.getElementById(id);
+    if (!node) continue;
+    const hidden = !sections.includes(key);
+    node.hidden = hidden;
+    const heading = node.previousElementSibling;
+    if (heading && heading.classList.contains('sidebar-title')) heading.hidden = hidden;
+    const section = node.closest('.sidebar-section');
+    if (section) section.hidden = hidden;
+  }
+}
+
+async function openIntegrations() {
+  if (state.editorOpen) {
+    const closed = await editorPanel.close();
+    if (!closed) return;
+  }
+  setState({ mode: 'integrations', search: { ...state.search, q: '' } });
+  await loadIntegrations();
+}
+
+async function loadIntegrations() {
+  try {
+    const [status, jobs] = await Promise.all([
+      api.integrations(),
+      api.integrationJobs({ limit: 10 }),
+    ]);
+    setState({ integrations: { status, jobs: jobs.jobs, error: null } });
+  } catch (error) {
+    setState({ integrations: { status: null, jobs: [], error: error.message } });
+  }
+}
+
+async function afterIntegration(result, message) {
+  await loadIntegrations();
+  if (result && result.item) {
+    await actions.loadFiles({ folderId: state.folderId, page: 1 });
+  }
+  toast(message, result && result.warnings ? 'warn' : 'info', 6000);
+}
+
+async function handleNotionImport() {
+  const request = await askNotionImport();
+  if (!request) return;
+  await withBusy(async () => {
+    const result = await api.notionImport({
+      page_id: request.page_id,
+      replace: request.replace,
+    });
+    const warnings = result.warnings
+      ? ` ${result.warnings} block(s) could not be converted.`
+      : '';
+    await afterIntegration(result, `Imported ${result.item.name}.${warnings}`);
+    return result;
+  });
+}
+
+async function handleNotionExport() {
+  const request = await askNotionExport();
+  if (!request) return;
+  await withBusy(async () => {
+    const result = await api.notionExport(request);
+    await afterIntegration(result, `Created a Notion page: ${result.url}`);
+    return result;
+  });
+}
+
+async function handleSheetImport() {
+  const request = await askSheetImport();
+  if (!request) return;
+  await withBusy(async () => {
+    const result = await api.sheetsImport(request);
+    await afterIntegration(result, `Imported ${result.rows} row(s) into ${result.item.name}.`);
+    return result;
+  });
+}
+
+async function handleCsvExport() {
+  const request = await askCsvExport();
+  if (!request) return;
+  await withBusy(async () => {
+    const result = await api.sheetsExport(request);
+    await afterIntegration(
+      result,
+      `${result.mode === 'replace' ? 'Replaced' : 'Appended'} ${result.rows} row(s) in the sheet.`,
+    );
+    return result;
+  });
+}
+
+async function handleRebuildIndex() {
+  const confirmed = await confirmDialog({
+    title: 'Rebuild the index?',
+    message:
+      'Fono re-reads every file and rebuilds search, tags, links and page metadata. Your files are not changed.',
+    confirmLabel: 'Rebuild index',
+  });
+  if (!confirmed) return;
+  const result = await withBusy(() => actions.rebuildIndex());
+  if (result) {
+    toast(
+      `Index rebuilt: ${result.index.items} items, ${result.index.fts_rows} search rows in ${result.derived.duration_ms} ms.`,
+    );
+  }
+}
+
+async function handleNewFromTemplate() {
+  await actions.loadLibrary();
+  const templates = state.library.templates;
+  if (!templates.length) {
+    toast('No templates in this Vault yet.', 'warn');
+    return;
+  }
+  const choice = await templatePickerDialog({
+    templates,
+    suggestedName: `${new Date().toISOString().slice(0, 10)}.md`,
+  });
+  if (!choice) return;
+  await withBusy(async () => {
+    const result = await actions.applyTemplate(choice.template, {
+      fileName: choice.fileName,
+      folderId: state.folderId,
+    });
+    await actions.loadFiles({ folderId: state.folderId, page: 1 });
+    return result;
+  }, `Created ${choice.fileName} from ${choice.template}`);
+}
+
+function renderIndexStatus() {
+  const status = state.index.status;
+  const watcher = state.index.watcher;
+  if (!status) {
+    els.indexStatus.textContent = 'Index status unavailable.';
+    return;
+  }
+  const watched = watcher && watcher.running ? `watching · ${watcher.files_watched} files` : 'watcher off';
+  const when = watcher && watcher.last_change_at ? ` · last change ${new Date(watcher.last_change_at).toLocaleTimeString()}` : '';
+  els.indexStatus.textContent = `${status.items} items · ${status.fts_rows} indexed · ${status.tags} tags · ${watched}${when}`;
+}
 
 /* ---------------------------------------------------------------- actions */
 
@@ -215,6 +640,8 @@ async function handleItemAction(action, item) {
 async function openInEditor(item) {
   setState({ editorOpen: true, selectionId: item.id });
   await editorPanel.openItem(item);
+  // "Recent" is a record of what was opened, so it is written after the open.
+  actions.recordRecent(item.id);
 }
 
 async function handleOpenItem(item) {
@@ -291,6 +718,8 @@ async function handleOpenVault(path) {
     treeVersion += 1;
     lastTreeKey = null;
     await tree.reload();
+    await actions.loadLibrary();
+    await actions.loadIndexStatus();
   } catch {
     /* the setup screen shows the error message */
   }
@@ -305,6 +734,15 @@ function renderSortState() {
 function contentKey() {
   return [
     state.mode,
+    state.integrations.status ? state.integrations.status.providers.length : 0,
+    state.graph.data ? state.graph.data.returned_nodes : 0,
+    state.backups.data ? state.backups.data.backups.length : 0,
+    state.dashboard.sections.join(','),
+    state.integrations.jobs.length,
+    state.search.q,
+    state.search.status,
+    state.search.results.length,
+    JSON.stringify(state.search.filters),
     state.status,
     state.folderId,
     state.page,
@@ -370,7 +808,28 @@ function renderSidebar() {
   const hasVault = Boolean(state.vault);
   els.navTrash.disabled = !hasVault;
   els.navRescan.disabled = !hasVault;
+  els.navRebuild.disabled = !hasVault;
+  els.navIntegrations.disabled = !hasVault;
+  els.navGraph.disabled = !hasVault;
+  els.navBackups.disabled = !hasVault;
+  if (els.dashboard) els.dashboard.hidden = !hasVault;
+  renderDashboardToggles();
+  applyDashboardVisibility();
   els.navSwitch.disabled = !hasVault;
+  els.searchHost.hidden = !hasVault;
+  renderLibraryPanel({
+    favoritesEl: els.favorites,
+    recentEl: els.recent,
+    tagsEl: els.tags,
+    library: state.library,
+    activeTag: state.search.filters.tag,
+    onOpen: async (entry) => {
+      const item = await api.getItem(entry.id).catch(() => null);
+      if (item) await handleOpenItem(item);
+    },
+    onTag: handleTagFilter,
+  });
+  renderIndexStatus();
   els.vaultChip.hidden = !hasVault;
   els.vaultChip.textContent = hasVault ? state.vault.name : '';
   els.vaultChip.title = hasVault ? state.vault.root_path : '';
@@ -427,6 +886,72 @@ function renderContent() {
       items: state.trash.items,
       onRestore: handleRestore,
       onPurge: handlePurge,
+    });
+    return;
+  }
+
+  if (state.mode === 'graph') {
+    if (state.graph.error) {
+      integrationsError(els.content, state.graph.error);
+      return;
+    }
+    renderGraph(els.content, {
+      graph: state.graph.data,
+      focusId: state.graph.focusId,
+      onOpen: async (node) => {
+        if (node.kind === 'folder') {
+          await actions.loadFiles({ folderId: node.id, page: 1 });
+          return;
+        }
+        const item = await api.getItem(node.id).catch(() => null);
+        if (item) await openInEditor(item);
+      },
+    });
+    return;
+  }
+
+  if (state.mode === 'backups') {
+    renderBackups(els.content, {
+      backups: state.backups.data,
+      busy: state.busy,
+      handlers: {
+        createBackup: handleCreateBackup,
+        createBackupElsewhere: handleCreateBackupElsewhere,
+        restoreFrom: handleRestoreFrom,
+        validate: handleValidateBackup,
+        restore: (entry) => runRestore(entry.path),
+      },
+    });
+    return;
+  }
+
+  if (state.mode === 'integrations') {
+    if (state.integrations.error) {
+      integrationsError(els.content, state.integrations.error);
+      return;
+    }
+    renderIntegrations(els.content, {
+      status: state.integrations.status,
+      jobs: state.integrations.jobs,
+      busy: state.busy,
+      handlers: {
+        browseNotion: handleNotionImport,
+        importNotion: handleNotionImport,
+        exportNotion: handleNotionExport,
+        browseSheets: handleSheetImport,
+        importSheet: handleSheetImport,
+        exportCsv: handleCsvExport,
+      },
+    });
+    return;
+  }
+
+  if (state.mode === 'search') {
+    renderSearchResults(els.content, {
+      search: state.search,
+      busy: state.busy,
+      onOpen: handleSearchOpen,
+      onPage: (page) => runSearch(state.search.q, page),
     });
     return;
   }
@@ -496,6 +1021,27 @@ function render() {
     crumb.setAttribute('aria-current', 'page');
     crumb.textContent = 'Trash';
     els.breadcrumbs.append(crumb);
+  } else if (state.mode === 'graph' || state.mode === 'backups') {
+    els.breadcrumbs.textContent = '';
+    const crumb = document.createElement('span');
+    crumb.className = 'crumb';
+    crumb.setAttribute('aria-current', 'page');
+    crumb.textContent = state.mode === 'graph' ? 'Graph' : 'Backup and restore';
+    els.breadcrumbs.append(crumb);
+  } else if (state.mode === 'integrations') {
+    els.breadcrumbs.textContent = '';
+    const crumb = document.createElement('span');
+    crumb.className = 'crumb';
+    crumb.setAttribute('aria-current', 'page');
+    crumb.textContent = 'Integrations';
+    els.breadcrumbs.append(crumb);
+  } else if (state.mode === 'search') {
+    els.breadcrumbs.textContent = '';
+    const crumb = document.createElement('span');
+    crumb.className = 'crumb';
+    crumb.setAttribute('aria-current', 'page');
+    crumb.textContent = state.search.q ? `Search: ${state.search.q}` : 'Search';
+    els.breadcrumbs.append(crumb);
   } else {
     renderBreadcrumbs(els.breadcrumbs, {
       crumbs: state.breadcrumbs,
@@ -507,8 +1053,19 @@ function render() {
   // The editor takes over the main column; the list stays untouched underneath.
   const editing = state.editorOpen;
   els.content.hidden = editing;
-  els.pager.hidden = editing;
-  els.toolbar.hidden = editing;
+  els.pager.hidden =
+    editing ||
+    state.mode === 'search' ||
+    state.mode === 'integrations' ||
+    state.mode === 'graph' ||
+    state.mode === 'backups';
+  els.toolbar.hidden =
+    editing ||
+    state.mode === 'search' ||
+    state.mode === 'integrations' ||
+    state.mode === 'graph' ||
+    state.mode === 'backups';
+  els.searchFilters.hidden = state.mode !== 'search';
   renderTreeIfNeeded();
   if (editing) return;
 
@@ -519,6 +1076,7 @@ function render() {
     handlers: {
       newFile: handleNewFile,
       newFolder: handleNewFolder,
+      newFromTemplate: handleNewFromTemplate,
       rename: handleRename,
       move: handleMove,
       copy: handleCopy,
@@ -544,7 +1102,21 @@ function bindStaticHandlers() {
     await actions.loadTrash(1);
   });
   els.navRescan.addEventListener('click', handleRescan);
+  els.navRebuild.addEventListener('click', handleRebuildIndex);
+  els.navIntegrations.addEventListener('click', openIntegrations);
+  els.navGraph.addEventListener('click', () => openGraph());
+  els.navBackups.addEventListener('click', openBackups);
   els.navSwitch.addEventListener('click', handleSwitchVault);
+  els.searchToggle.addEventListener('click', () => {
+    searchBar.focus();
+  });
+  document.addEventListener('keydown', (event) => {
+    if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
+      event.preventDefault();
+      if (!state.vault || palette.isOpen()) return;
+      palette.build();
+    }
+  });
 
   // A dirty editor is a real unsaved change, so warn before leaving the page.
   window.addEventListener('beforeunload', (event) => {
@@ -580,10 +1152,21 @@ async function start() {
   render();
   await actions.bootstrap();
   if (state.vault) {
+    const prefs = actions.loadPrefs ? actions.loadPrefs() : {};
+    if (Array.isArray(prefs.dashboardSections)) {
+      setState({ dashboard: { sections: prefs.dashboardSections } });
+    }
     treeVersion += 1;
     await tree.reload();
+    await actions.loadLibrary();
+    await actions.loadIndexStatus();
   }
   render();
+  if (state.vault) {
+    window.setInterval(() => {
+      actions.loadIndexStatus();
+    }, 15000);
+  }
 }
 
 start();

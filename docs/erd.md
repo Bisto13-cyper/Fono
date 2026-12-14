@@ -160,6 +160,57 @@ Schema version stays at **1**. If a later phase needs to keep the version of a
 file that is not on disk (for example an unsaved draft), that is the point to add
 a column, not before.
 
+## Phase 3 ERD (schema version 2)
+
+Metadata and full-text search live in separate tables. The item table stays the
+one list of files and folders; everything below is derived from it and from the
+files, and can be thrown away and rebuilt.
+
+```
+items 1---1 pages          page metadata: title, title_source, icon, cover,
+                           parent_page_id, is_folder_page, index_item_id
+items 1---n links          source_item_id -> target_item_id (nullable), raw_target, kind
+items n---n tags           through item_tags
+items 1---1 favorites      created_at
+items 1---1 recent_items   opened_at
+items 1---1 items_fts      FTS5 virtual table: title, body, tags, path
+```
+
+- `pages.title_source` is `derived` (from the file's heading) or `manual` (typed
+  in Fono). A manual title is never written into the file.
+- `links.target_item_id` is `NULL` when the target does not exist yet, so a
+  dangling link is visible instead of silently dropped.
+- `items_fts` is a separate FTS5 table rather than a column on `items`, so the
+  full-text index can be dropped and rebuilt without touching the item table.
+- `recent_items` and `favorites` are one row per item (`PRIMARY KEY item_id`), so
+  opening a page twice keeps one row with the newer timestamp.
+
+## Phase 4 ERD (schema version 3)
+
+```
+integrations       one row per provider: status, credential_source,
+                   last_checked_at, last_error  (no credential, ever)
+external_mappings  provider + external_type + external_id  <->  local_item_id
+                   UNIQUE (provider, external_type, external_id)
+sync_jobs          one row per import or export: direction, kind, status,
+                   summary, detail (JSON), backup_path, warnings, timings
+sync_logs          job_id, level, message, detail  (readable history and errors)
+```
+
+- `external_mappings.local_item_id` is `ON DELETE SET NULL`, so deleting a local
+  file leaves the record that it once came from Notion, without a dangling id.
+- `sync_jobs.detail` is JSON on purpose: an import's unsupported blocks and a
+  replaced sheet's previous values are different shapes, and both are evidence a
+  user may want to read later.
+- `sync_logs` rows cascade with their job.
+- No credential column exists anywhere: see `docs/decisions.md`.
+
+## Phase 5: no schema change
+
+Backups, recovery, the graph and the interface changes in 0.5.0 need no new
+table. A backup is a folder on disk, the graph is a query over `links` and
+`items`, and the recovery path rebuilds the existing schema from the files.
+
 ## Migration history
 
 | Version | File | Contents |

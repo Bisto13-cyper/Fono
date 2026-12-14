@@ -54,11 +54,28 @@ function inline(text, ctx) {
     return `<img src="${escapeHtml(resolved)}" alt="${alt}" loading="lazy">`;
   });
 
+  // Wiki links first: [[Ideas]] or [[Ideas|my label]].
+  working = working.replace(/\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g, (match, target, label) => {
+    const clean = String(target).trim();
+    if (!clean) return match;
+    const text = label ? label.trim() : clean;
+    return `<a href="#wiki:${encodeURIComponent(clean)}" data-internal="1" class="wiki-link">${escapeHtml(
+      text,
+    )}</a>`;
+  });
+
   working = working.replace(/\[([^\]]+)\]\(([^)\s]+)(?:\s+&quot;([^&]*)&quot;)?\)/g, (match, label, href) => {
     const url = safeUrl(href);
     if (!url) return match;
     const external = /^https?:/i.test(url);
-    const attrs = external ? ' target="_blank" rel="noreferrer noopener"' : '';
+    // A link that points inside the Vault is marked so the preview can open it
+    // in Fono instead of navigating the browser away from the app.
+    const internal = !external && !url.startsWith('#');
+    const attrs = external
+      ? ' target="_blank" rel="noreferrer noopener"'
+      : internal
+        ? ' data-internal="1"'
+        : '';
     return `<a href="${escapeHtml(url)}"${attrs}>${label}</a>`;
   });
 
@@ -88,7 +105,17 @@ function isTableDivider(line) {
 
 export function renderMarkdown(source, options = {}) {
   const ctx = { assetUrl: options.assetUrl };
-  const lines = String(source == null ? '' : source).replace(/\r\n?/g, '\n').split('\n');
+  let text = String(source == null ? '' : source).replace(/\r\n?/g, '\n');
+  // A YAML frontmatter block is metadata, not page text: the preview hides it
+  // and the page panel shows the tags it contains.
+  if (text.startsWith('---\n')) {
+    const close = text.indexOf('\n---', 3);
+    if (close !== -1) {
+      const after = text.indexOf('\n', close + 4);
+      text = after === -1 ? '' : text.slice(after + 1);
+    }
+  }
+  const lines = text.split('\n');
   const out = [];
   let index = 0;
 

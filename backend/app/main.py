@@ -19,7 +19,19 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 
 from .api.errors import register_exception_handlers
-from .api.routes import content, files, folders, health, index, items, trash, vaults
+from .api.routes import (
+    backups,
+    content,
+    files,
+    folders,
+    health,
+    index,
+    integrations,
+    items,
+    organization,
+    trash,
+    vaults,
+)
 from .core.config import APP_NAME, VERSION, Settings, load_settings
 from .core.security import OriginGuardMiddleware
 from .services.vault_service import VaultManager
@@ -78,6 +90,18 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
     app.include_router(trash.router, prefix="/api")
     app.include_router(content.router, prefix="/api")
     app.include_router(content.attachments_router, prefix="/api")
+    app.include_router(organization.search_router, prefix="/api")
+    app.include_router(organization.pages_router, prefix="/api")
+    app.include_router(organization.tags_router, prefix="/api")
+    app.include_router(organization.favorites_router, prefix="/api")
+    app.include_router(organization.recent_router, prefix="/api")
+    app.include_router(organization.templates_router, prefix="/api")
+    app.include_router(organization.index_router, prefix="/api")
+    app.include_router(organization.watcher_router, prefix="/api")
+    app.include_router(organization.graph_router, prefix="/api")
+    app.include_router(integrations.router, prefix="/api")
+    app.include_router(backups.router, prefix="/api")
+    app.include_router(backups.recovery_router, prefix="/api")
     app.include_router(index.router, prefix="/api")
 
     if FRONTEND_DIR.is_dir():

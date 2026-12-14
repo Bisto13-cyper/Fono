@@ -136,4 +136,68 @@ export const api = {
     request('/trash/purge-expired', { method: 'POST', body: { confirm: true } }),
 
   rescan: () => request('/index/rescan', { method: 'POST' }),
+
+  // -- phase 3: search, pages, tags, favourites, recent, templates ---------
+  search: (params) => request('/search', { params }),
+  getPage: (id) => request(`/pages/${encodeURIComponent(id)}`),
+  patchPage: (id, payload) =>
+    request(`/pages/${encodeURIComponent(id)}`, { method: 'PATCH', body: payload }),
+  backlinks: (id) => request(`/pages/${encodeURIComponent(id)}/backlinks`),
+
+  listTags: () => request('/tags'),
+  tagItems: (name, params) =>
+    request(`/tags/${encodeURIComponent(name)}/items`, { params }),
+  addTag: (itemId, name) =>
+    request(`/items/${encodeURIComponent(itemId)}/tags`, {
+      method: 'POST',
+      body: { name },
+    }),
+  removeTag: (itemId, tagId) =>
+    request(`/items/${encodeURIComponent(itemId)}/tags/${encodeURIComponent(tagId)}`, {
+      method: 'DELETE',
+    }),
+
+  listFavorites: () => request('/favorites'),
+  addFavorite: (id) => request(`/favorites/${encodeURIComponent(id)}`, { method: 'POST' }),
+  removeFavorite: (id) =>
+    request(`/favorites/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+
+  listRecent: () => request('/recent'),
+  touchRecent: (id) => request(`/recent/${encodeURIComponent(id)}`, { method: 'POST' }),
+
+  listTemplates: () => request('/templates'),
+  createTemplate: (payload) => request('/templates', { method: 'POST', body: payload }),
+  useTemplate: (name, payload) =>
+    request(`/templates/${encodeURIComponent(name)}/use`, { method: 'POST', body: payload }),
+
+  indexStatus: () => request('/index/status'),
+  rebuildIndex: () => request('/index/rebuild', { method: 'POST' }),
+  watcherStatus: () => request('/watcher'),
+  watcherTick: () => request('/watcher/tick', { method: 'POST' }),
+
+  // -- phase 4: integrations ----------------------------------------------
+  integrations: () => request('/integrations'),
+  integrationJobs: (params) => request('/integrations/jobs', { params }),
+  integrationJob: (id) => request(`/integrations/jobs/${encodeURIComponent(id)}`),
+  integrationLogs: (params) => request('/integrations/logs', { params }),
+  notionPages: (query) => request('/integrations/notion/pages', { params: { query } }),
+  notionImport: (payload) =>
+    request('/integrations/notion/import', { method: 'POST', body: payload }),
+  notionExport: (payload) =>
+    request('/integrations/notion/export', { method: 'POST', body: payload }),
+  sheetsList: () => request('/integrations/sheets/spreadsheets'),
+  sheetsTabs: (id) => request(`/integrations/sheets/${encodeURIComponent(id)}/tabs`),
+  sheetsImport: (payload) =>
+    request('/integrations/sheets/import', { method: 'POST', body: payload }),
+  sheetsExport: (payload) =>
+    request('/integrations/sheets/export', { method: 'POST', body: payload }),
+
+  // -- phase 5: graph, backups, recovery ----------------------------------
+  graph: (params) => request('/graph/overview', { params }),
+  listBackups: () => request('/backups'),
+  createBackup: (payload) => request('/backups', { method: 'POST', body: payload }),
+  validateBackup: (path) => request('/backups/validate', { method: 'POST', body: { path } }),
+  restoreBackup: (payload) => request('/backups/restore', { method: 'POST', body: payload }),
+  rebuildDatabase: (path) =>
+    request('/recovery/rebuild-database', { method: 'POST', body: { path } }),
 };

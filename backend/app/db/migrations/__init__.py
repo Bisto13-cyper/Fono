@@ -32,6 +32,8 @@ class Migration(NamedTuple):
 #: Ordered list of migrations. Append new entries; never renumber.
 MIGRATIONS: List[Migration] = [
     Migration(1, "initial", "001_initial.sql"),
+    Migration(2, "pages_and_search", "002_pages_and_search.sql"),
+    Migration(3, "integrations", "003_integrations.sql"),
 ]
 
 

@@ -102,7 +102,7 @@ def test_health_reports_open_vault(opened: dict) -> None:
     body = client.get("/api/health").json()
     assert body["vault_configured"] is True
     assert body["database_ok"] is True
-    assert body["schema_version"] == 1
+    assert body["schema_version"] == 3
 
 
 def test_close_forgets_the_vault(opened: dict) -> None:

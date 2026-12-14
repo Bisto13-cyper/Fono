@@ -8,7 +8,10 @@ export function toast(message, kind = 'info', timeoutMs) {
     kind === 'warn' ? ' toast-warn' : ''
   }`;
   element.textContent = message;
-  host().append(element);
+  const box = host();
+  box.append(element);
+  // Old notices are cleared first: a stack of four covers the page.
+  while (box.children.length > 3) box.firstElementChild.remove();
 
   const duration = timeoutMs ?? (kind === 'error' ? 7000 : 3200);
   window.setTimeout(() => {

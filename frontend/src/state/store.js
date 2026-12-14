@@ -5,7 +5,7 @@ const listeners = new Set();
 export const state = {
   ready: false,
   vault: null,
-  mode: 'files', // 'files' | 'trash'
+  mode: 'files', // 'files' | 'search' | 'trash' | 'integrations' | 'graph' | 'backups'
   editorOpen: false,
   dataVersion: 0,
   folderId: null, // null means the Vault root
@@ -21,6 +21,30 @@ export const state = {
   status: 'idle', // 'idle' | 'loading' | 'ready' | 'error'
   error: null,
   trash: { items: [], pagination: null, retentionDays: 30, status: 'idle', error: null },
+  search: {
+    q: '',
+    filters: { tag: null, type: null, inFolder: false, modifiedSince: null },
+    results: [],
+    pagination: null,
+    match: '',
+    tookMs: 0,
+    status: 'idle',
+    error: null,
+  },
+  library: {
+    favorites: [],
+    recent: [],
+    tags: [],
+    templates: [],
+    status: 'idle',
+    error: null,
+  },
+  index: { status: null, watcher: null },
+  integrations: { status: null, jobs: [], error: null },
+  graph: { data: null, error: null, focusId: null },
+  backups: { data: null, error: null },
+  dashboard: { sections: ['favorites', 'recent', 'tags', 'index'] },
+  page: null, // the open page's metadata, backlinks and subpages
   busy: false,
 };
 

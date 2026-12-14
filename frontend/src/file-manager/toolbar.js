@@ -27,6 +27,7 @@ export function renderToolbar(container, { mode, selection, busy, handlers }) {
   const hasSelection = Boolean(selection);
 
   add('New file', handlers.newFile, { primary: true });
+  add('From template', handlers.newFromTemplate);
   add('New folder', handlers.newFolder);
   add('Rename', handlers.rename, { disabled: !hasSelection });
   add('Move', handlers.move, { disabled: !hasSelection });

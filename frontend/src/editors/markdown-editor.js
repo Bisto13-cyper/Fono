@@ -16,6 +16,7 @@ export function createMarkdownEditor({
   onSave,
   assetUrl,
   onRequestImage,
+  onNavigateLink,
   readOnly = false,
 }) {
   const element = document.createElement('div');
@@ -38,6 +39,18 @@ export function createMarkdownEditor({
   const preview = document.createElement('div');
   preview.className = 'preview-pane md-preview';
   preview.setAttribute('aria-live', 'polite');
+  if (onNavigateLink) {
+    // Clicking a link that points inside the Vault opens it in Fono.
+    preview.addEventListener('click', (event) => {
+      const anchor = event.target.closest('a');
+      if (!anchor) return;
+      const href = anchor.getAttribute('href') || '';
+      const wiki = href.startsWith('#wiki:');
+      if (!wiki && anchor.dataset.internal !== '1') return;
+      event.preventDefault();
+      onNavigateLink(wiki ? decodeURIComponent(href.slice(6)) : href, anchor.textContent || '');
+    });
+  }
 
   element.append(toolbar, editor.element, preview);
 

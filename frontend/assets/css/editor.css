@@ -470,3 +470,37 @@
     min-width: 130px;
   }
 }
+
+/* The page panel adds a fourth control to the editor header: keep it tidy. */
+.editor-header {
+  row-gap: 8px;
+}
+
+.editor-header .editor-actions {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+.save-state {
+  flex: 0 0 auto;
+}
+
+/* Phase 5: column visibility for the CSV grid. */
+.csv-column-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 2px;
+}
+
+.csv-column-label {
+  color: var(--text-muted);
+  font-size: 12px;
+  margin-right: 2px;
+}
+
+.csv-column-bar .chip {
+  font-size: 12px;
+  padding: 2px 8px;
+}

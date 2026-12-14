@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Any, Dict, Optional, Tuple
 
 APP_NAME = "Fono"
-VERSION = "0.2.0"
+VERSION = "0.5.0"
 
 DEFAULT_PAGE_SIZE = 50
 MAX_PAGE_SIZE = 500
@@ -67,6 +67,8 @@ class Settings:
     extra_origins: Tuple[str, ...] = field(default_factory=tuple)
     max_edit_bytes: int = DEFAULT_MAX_EDIT_BYTES
     max_upload_bytes: int = DEFAULT_MAX_UPLOAD_BYTES
+    watch_enabled: bool = True
+    watch_interval_seconds: float = 3.0
 
     @property
     def config_path(self) -> Path:
@@ -95,6 +97,8 @@ def load_settings() -> Settings:
     ``FONO_EXTRA_ORIGINS``         comma separated extra origins for CORS
     ``FONO_MAX_EDIT_BYTES``        largest file the text editors will open (default 5 MB)
     ``FONO_MAX_UPLOAD_BYTES``      largest attachment upload (default 25 MB)
+    ``FONO_WATCH``                 poll the Vault for external changes (default on)
+    ``FONO_WATCH_INTERVAL``        seconds between watcher polls (default 3)
     """
 
     data_dir = Path(
@@ -120,6 +124,8 @@ def load_settings() -> Settings:
         max_upload_bytes=max(
             1024, _env_int("FONO_MAX_UPLOAD_BYTES", DEFAULT_MAX_UPLOAD_BYTES)
         ),
+        watch_enabled=_env_bool("FONO_WATCH", True),
+        watch_interval_seconds=max(1.0, _env_int("FONO_WATCH_INTERVAL", 3)),
     )
 
 

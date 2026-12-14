@@ -4,6 +4,177 @@ All notable changes to Fono are recorded here. This project follows
 [Semantic Versioning](https://semver.org/) loosely: the version moves when a
 phase lands, not on every commit.
 
+## [0.5.0] - 2026-12-14
+
+Phase 5: backup and restore, recovery, a large-library performance pass, and the
+last interface pieces. No schema change.
+
+### Added - backup and restore
+
+- `POST /api/backups`, `GET /api/backups`, `POST /api/backups/validate`,
+  `POST /api/backups/restore`: a backup is a folder with a manifest and checksums,
+  a consistent SQLite snapshot taken while the server runs, and a copy of every
+  file. Validation checks the manifest, the database checksum, `integrity_check`
+  and the file count before anything is written.
+- A restore refuses to touch the open Vault (`409 restore_over_active_vault`) and
+  refuses a non-empty destination without an explicit overwrite. The restored
+  database is pointed at its new root, so manual page titles, tags, favourites and
+  mappings survive.
+- `POST /api/recovery/rebuild-database`: moves a damaged database aside, creates a
+  fresh one and lets the files rebuild the index. It works with no Vault open.
+
+### Changed - performance
+
+- Opening a Vault derives only the items with no search row instead of rebuilding
+  every derived table: **15,969 ms -> 256 ms** on a 3,000-file Vault.
+- The "what is missing" check no longer joins against the FTS5 table on its
+  UNINDEXED `item_id`, which cost 15.8 s to return nothing.
+- `csv_to_text` summed the whole cell list on every character; it now keeps a
+  running total. Rebuild of a Vault with a 2,000-row CSV: 22.2 s -> 19.1 s.
+- A full rebuild runs the tag orphan sweep once per batch instead of once per item,
+  and caches tag ids and folder-page lookups across the batch.
+
+### Added - interface
+
+- Command palette on `Ctrl/Cmd+K`: actions, views and pages from the search index,
+  arrow keys, Enter to run, Escape to close.
+- Graph view: a capped, deterministic link graph with the most connected pages,
+  a note saying what was left out, and click-through to a page.
+- Backup and restore screen: make a backup (here or in a folder), validate one,
+  restore one, and see the backups this Vault already has.
+- Dashboard section toggles in the sidebar, remembered between visits.
+- CSV grid: per-column show/hide chips and a status line reporting hidden columns
+  and filtered rows. A hidden column is a view setting; the file is untouched.
+- The page panel is no longer requested for files that cannot have one, which
+  removes a 404 from the browser console.
+
+### Documentation
+
+- `README.md` (Egyptian Arabic) and `README.en.md` now document running Fono
+  locally: requirements, the commands, the data directory, offline behaviour and
+  how to check it works.
+
+## [0.4.0] - 2026-12-14
+
+Phase 4: optional Notion and Google Sheets integration, with the local app
+untouched when nothing is configured.
+
+### Added - schema version 3
+
+- `integrations`, `external_mappings`, `sync_jobs`, `sync_logs`. No credential
+  column exists anywhere.
+
+### Added - credentials
+
+- Credentials come from the environment or from `integrations.json` in the Fono
+  data directory: `FONO_NOTION_TOKEN`, `FONO_GOOGLE_CLIENT_ID`,
+  `FONO_GOOGLE_CLIENT_SECRET`, `FONO_GOOGLE_REFRESH_TOKEN`.
+- `GET /api/integrations` reports, per provider: configured or not, the source,
+  the missing fields, a non-reversible fingerprint, the recorded state and the
+  exact setup steps. A credential is never returned, logged or put in an error.
+- Every integration endpoint answers `409 provider_not_configured` with those
+  steps when a credential is missing, and `401 invalid_credentials` when the
+  provider refuses it (recorded on the provider row).
+
+### Added - Notion
+
+- Browse pages, import a page as Markdown with its attachments copied into
+  `assets/`, and export a local Markdown page as a new Notion page.
+- Block conversion for headings, paragraphs, lists, to-dos, quotes, callouts,
+  code, dividers, images and bookmarks. Every other block is reported in
+  `unsupported_blocks`, counted as a warning, recorded in the page frontmatter
+  and marks the job `partial`.
+- `notion_id`, `notion_url` and `notion_edited` are written into the imported
+  page's frontmatter.
+
+### Added - Google Sheets
+
+- Browse spreadsheets and tabs, import a sheet into a local CSV, append a CSV to
+  a sheet, or replace a sheet after an explicit confirmation that keeps the
+  previous values in the job record.
+- Refresh-token OAuth: the access token is exchanged per run and kept in memory.
+
+### Added - history and safety
+
+- Every import and export is a job with log lines: `GET /api/integrations/jobs`,
+  `/jobs/{id}`, `/logs`, `/mappings`.
+- A local file is copied to `.fono/backups/<job id>/` before any replacement.
+- An existing local file or an already imported page is refused unless the caller
+  asks to replace it; an export only ever creates a new remote page.
+
+### Added - interface
+
+- An Integrations screen: provider state, missing fields, setup steps, separate
+  import and export buttons (disabled until configured) and recent jobs.
+- The local app, including search and the editor, keeps working with no
+  credentials at all.
+
+## [0.3.0] - 2026-12-14
+
+Phase 3: pages, tags, links, search and a watcher. The Vault now has an index
+that is kept up to date by the app and by a poller, and can be rebuilt from the
+files at any time.
+
+### Added - schema version 2
+
+- `pages`: title, `title_source` (`derived`/`manual`), icon, cover,
+  `parent_page_id`, `is_folder_page`, `index_item_id`.
+- `tags` and `item_tags`: a tag has an id, a name and an optional colour.
+- `links`: `source_item_id` -> `target_item_id` (nullable), `raw_target`, `kind`.
+- `favorites` and `recent_items`: one row per item.
+- `items_fts`: FTS5 over title, body, tags and path, kept separate from `items`.
+
+### Added - search
+
+- `GET /api/search` with FTS5 bm25 ranking (title 9, tags 6, path 3, body 1),
+  `<mark>` snippets, pagination, and filters for folder, kind, type, tag and
+  modified date. The query is rebuilt from quoted tokens, so FTS syntax typed
+  into the box is searched for, not executed.
+
+### Added - pages, tags, links
+
+- `GET/PATCH /api/pages/{id}`: metadata, tags, favourite, subpages, backlinks,
+  outgoing links, page breadcrumbs.
+- Internal links resolve through relative Markdown paths, `[[wiki links]]` and
+  `item:<uuid>` ids; an unresolved link is kept and reported as unresolved.
+- `GET /api/tags`, `POST /api/items/{id}/tags`, `DELETE /api/items/{id}/tags/{tag_id}`,
+  `GET /api/tags/{name}/items`.
+- `GET /api/favorites`, `POST/DELETE /api/favorites/{id}`, `GET /api/recent`,
+  `POST /api/recent/{id}`.
+- `GET /api/templates`, `POST /api/templates`, `POST /api/templates/{name}/use`
+  with three starter templates in `.fono/templates`.
+
+### Added - index and watcher
+
+- A 3-second poller (`FONO_WATCH`, `FONO_WATCH_INTERVAL`) that indexes external
+  additions, edits and deletions, plus `GET /api/watcher` and
+  `POST /api/watcher/tick`.
+- `POST /api/index/rebuild` and `GET /api/index/status`. A rebuild reproduces a
+  fresh scan and carries manual page metadata across.
+- Saves, uploads, renames, moves, copies, restores and deletes now update the
+  search index in the same request; a search never triggers a rescan.
+
+### Added - interface
+
+- A global search bar with snippets, filters and pagination; `Ctrl/Cmd+K` focuses
+  it.
+- Sidebar sections for favourites, recent items and tags; clicking a tag filters
+  the current search.
+- A page panel beside the editor: title override, icon, cover, tags, page
+  breadcrumbs, subpages, backlinks and links out.
+- "From template" in the toolbar, "Rebuild index" in the sidebar and a live
+  index/watcher status line.
+- The Markdown preview opens internal links in Fono and hides YAML frontmatter.
+- At most three toasts on screen at once.
+
+### Fixed
+
+- A folder without an `index.md` had no search row at all, so its name could not
+  be found.
+- A `[[wiki link]]` resolved only if the target page happened to be derived
+  first; resolution now matches the item table instead of the page order.
+- The file-list pager no longer shows under search results.
+
 ## [0.2.0] - 2026-12-14
 
 Phase 2: the editors. Content now opens, renders, edits and saves, with a version

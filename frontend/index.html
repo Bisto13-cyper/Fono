@@ -24,13 +24,33 @@
         <img src="assets/icons/favicon.svg" alt="" width="22" height="22" />
         <span>Fono</span>
       </div>
+      <div class="topbar-search" id="topbar-search"></div>
       <div class="topbar-right">
+        <button class="icon-btn" id="search-toggle" type="button" aria-label="Search this Vault" aria-controls="topbar-search">
+          <span class="icon-search" aria-hidden="true"></span>
+        </button>
         <span class="vault-chip" id="vault-chip" title="Current Vault"></span>
       </div>
     </header>
 
     <div class="workspace">
       <aside class="sidebar" id="sidebar" aria-label="Vault navigation">
+        <div class="sidebar-section sidebar-library">
+          <h2 class="sidebar-title">Favourites</h2>
+          <div id="favorites-list" class="sidebar-list-host"></div>
+        </div>
+        <div class="sidebar-section sidebar-library">
+          <h2 class="sidebar-title">Recent</h2>
+          <div id="recent-list" class="sidebar-list-host"></div>
+        </div>
+        <div class="sidebar-section sidebar-library">
+          <h2 class="sidebar-title">Tags</h2>
+          <div id="tags-list" class="sidebar-list-host"></div>
+        </div>
+        <div class="sidebar-section sidebar-dashboard" id="dashboard-toggles">
+          <h2 class="sidebar-title">Dashboard</h2>
+          <div class="dash-toggles" id="dash-toggles"></div>
+        </div>
         <div class="sidebar-section">
           <h2 class="sidebar-title">Vault</h2>
           <div id="tree" class="tree" role="tree" aria-label="Folders"></div>
@@ -38,7 +58,12 @@
         <div class="sidebar-section sidebar-bottom">
           <button class="nav-btn" id="nav-trash" type="button">Trash</button>
           <button class="nav-btn" id="nav-rescan" type="button">Rescan Vault</button>
+          <button class="nav-btn" id="nav-rebuild" type="button">Rebuild index</button>
+          <button class="nav-btn" id="nav-graph" type="button">Graph</button>
+          <button class="nav-btn" id="nav-backups" type="button">Backup &amp; restore</button>
+          <button class="nav-btn" id="nav-integrations" type="button">Integrations</button>
           <button class="nav-btn" id="nav-switch" type="button">Change Vault</button>
+          <p class="index-status" id="index-status">Index status loading…</p>
         </div>
       </aside>
 
@@ -46,6 +71,7 @@
 
       <main class="main" id="main">
         <nav class="breadcrumbs" id="breadcrumbs" aria-label="Breadcrumb"></nav>
+        <div class="search-filters" id="search-filters" hidden></div>
         <div class="toolbar" id="toolbar"></div>
         <section class="content" id="content" aria-live="polite" aria-busy="false"></section>
         <footer class="pager" id="pager"></footer>

@@ -33,6 +33,14 @@ below keep a user's Vault safe across upgrades.
 6. **Update `docs/erd.md`** in the same change so the design and the code never
    disagree.
 
+## History
+
+| Version | Migration | What it added |
+| --- | --- | --- |
+| 1 | `001_initial.sql` | `vaults`, `items`, `trash`, `app_meta`, `scan_errors` |
+| 2 | `002_pages_and_search.sql` | `pages`, `tags`, `item_tags`, `links`, `favorites`, `recent_items`, `items_fts` (FTS5) |
+| 3 | `003_integrations.sql` | `integrations`, `external_mappings`, `sync_jobs`, `sync_logs` |
+
 ## Rebuild and recovery
 
 - `items` and `trash_items` are metadata. Deleting them and calling
