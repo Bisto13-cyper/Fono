@@ -6,6 +6,8 @@ export const state = {
   ready: false,
   vault: null,
   mode: 'files', // 'files' | 'trash'
+  editorOpen: false,
+  dataVersion: 0,
   folderId: null, // null means the Vault root
   folder: null,
   breadcrumbs: [],

@@ -144,6 +144,22 @@ items.id`, `item_tags â†’ items.id` and `tags.id`, `external_mappings.item_id â†
 items.id`. All `ON DELETE CASCADE` except `external_mappings`, which uses
 `ON DELETE SET NULL` so a remote record is never orphaned silently.
 
+## Phase 2: no schema change
+
+The editors needed content versions and an attachments rule, and neither added a
+table or a column:
+
+- a file's **version** is the SHA-256 of its bytes, computed from the filesystem
+  on read and checked on write, so it can never drift from the file;
+- **attachments** are ordinary `items` rows under `assets/` beside their page,
+  found by path, with no sidecar table;
+- a successful content save updates the existing `items` row's `size_bytes`,
+  `mtime_ns` and `modified_at`.
+
+Schema version stays at **1**. If a later phase needs to keep the version of a
+file that is not on disk (for example an unsaved draft), that is the point to add
+a column, not before.
+
 ## Migration history
 
 | Version | File | Contents |

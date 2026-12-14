@@ -112,6 +112,10 @@ a {
   left: 8px;
 }
 
+[hidden] {
+  display: none !important;
+}
+
 .visually-hidden {
   position: absolute;
   width: 1px;

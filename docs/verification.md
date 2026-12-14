@@ -1,5 +1,7 @@
 # Verification - what was actually run
 
+Two runs are recorded: Phase 1 (sections 1-4) and Phase 2 (section 5).
+
 Everything below was executed against the code in this repository, not written
 from memory. The transcript can be reproduced with the commands shown.
 
@@ -21,7 +23,7 @@ POSIX-only tests (symlink escape, read-only folder) skip themselves on Windows.
 
 ```
 $ pytest
-105 passed in 2.71s
+105 passed in 2.71s      # Phase 1 baseline; the current total is 136 (section 5)
 ```
 
 Coverage by file:
@@ -210,16 +212,147 @@ PASS  breadcrumb navigates to the parent folder
 
 Stated plainly, so nobody is surprised:
 
-- **No file content.** There is no read or write of file bodies: clicking a file
-  selects it and shows a message that opening arrives in the next phase. The
-  editors are Phase 2.
 - **No search, tags, favourites, backlinks or templates.** Phase 3.
 - **No file watcher.** Changes made outside Fono appear after **Rescan Vault**
   (or reopening the Vault), not instantly.
-- **No browser upload.** Add files with the system file manager, then rescan.
+- **No browser upload for arbitrary files.** Images can be inserted from a page;
+  anything else goes in with the system file manager, then **Rescan Vault**.
 - **No drag and drop.** Move and copy use a folder picker dialog.
 - **Single item operations only.** Multi-select and bulk actions are not built.
 - **One Vault at a time.**
 - **Trash retention is not enforced on a timer.** Expired entries are flagged and
   removed only by `POST /api/trash/purge-expired`.
 - **No multi-user or network access.** The server binds to `127.0.0.1`.
+
+## 5. Phase 2 verification
+
+Run on the same day as Phase 1, against a real server, with real files.
+
+### Test suite
+
+```
+$ pytest
+136 passed in 4.70s
+```
+
+The 31 new tests are in `test_content_api.py` (22) and `test_attachments_api.py`
+(9):
+
+| Area | What it proves |
+| --- | --- |
+| Read | Text, version, encoding, line ending, BOM flag, size limit reason |
+| Save | Bytes on disk exactly as sent, version changes, index size updated |
+| Conflict | Stale `base_version` is refused with `409 content_conflict` and the disk is untouched; `force` overwrites |
+| Safety | No `base_version` is refused; a folder has no content; a binary cannot be saved |
+| Fidelity | CRLF + BOM preserved across a save; non-UTF-8 refused instead of mangled |
+| Serving | Images inline, HTML as a download with `sandbox` CSP, asset endpoint resolves inside the page folder, `..` refused |
+| CSV | A quoted field with a comma and a newline round-trips byte for byte |
+| Upload | Lands in `assets/`, unique names, rename, folder-backed pages, traversing names refused, size cap, empty file refused |
+
+### Live API transcript
+
+```
+=== GET content ===
+{"version":"25930e05a7c60415fd345391c29a9c525e7489f597e57c2e8ab5383adac4f7b3",
+ "size_bytes":8,"is_text":true,"editable":true,"encoding":"utf-8",
+ "line_ending":"lf","had_bom":false,"max_edit_bytes":5242880,"content":"# Ideas\n"}
+
+=== PUT content (matching version) ===
+{"version":"647ef5878159dcceb7f75f823e325fdf4e4e34aec6e6f84b0b1d23fdc03c827e",
+ "size_bytes":21,"saved_at":"2026-12-14T15:06:29.974262+00:00","line_ending":"lf"}
+bytes on disk: b'# Ideas\n\n- one\n- two\n'
+
+=== PUT with the same (now stale) version ===
+409
+{"error":{"code":"content_conflict","message":"This file changed on disk since you opened it.
+ Reload it, or save your version deliberately.","details":{
+ "current_version":"647ef587…","your_version":"25930e05…",
+ "disk_size_bytes":21,"disk_modified_at":"2026-12-14T15:06:29+00:00"}}}
+bytes on disk after refusal: b'# Ideas\n\n- one\n- two\n'
+
+=== PUT with force=true ===
+200 {"version":"deb772266c5d7ef5a5070c03872408fdbf4ff9b149db655c51945f1e7c5d30b3","size_bytes":7}
+bytes on disk: b'# Mine\n'
+
+=== GET version ===
+{"item_id":"b81f161d-…","version":"deb77226…","size_bytes":7,
+ "modified_at":"2026-12-14T15:06:30+00:00"}
+
+=== CSV round trip with a quoted field ===
+bytes on disk: b'title,note\n"Dune, part one","line one\nline two"\n'
+
+=== HTML raw response headers ===
+x-content-type-options: nosniff
+content-disposition: attachment; filename="page.html"
+content-security-policy: sandbox; default-src 'none'
+content-type: text/html; charset=utf-8
+
+=== upload an attachment next to the page ===
+{"item":{"name":"diagram.png","rel_path":"Notes/assets/diagram.png","size_bytes":16},
+ "markdown_path":"assets/diagram.png",
+ "markdown_snippet":"![diagram](assets/diagram.png)",
+ "page_rel_path":"Notes/Ideas.md","bytes_written":16,"created_assets_folder":true}
+on disk: diagram.png
+
+=== upload with a traversing name ===
+400 {"error":{"code":"invalid_name","message":"The character '/' is not allowed in a name."}}
+
+=== asset endpoint traversal ===
+400 {"error":{"code":"path_traversal","message":"Path traversal is not allowed: '..' segments are refused."}}
+
+=== asset endpoint for the uploaded file ===
+status=200 type=image/png size=16
+```
+
+### Real browser run (Chrome, live server)
+
+18 scripted checks, all passing:
+
+```
+PASS  opening a file shows the editor
+PASS  editor loads the file content  ["# Ideas\n"]
+PASS  preview renders the heading  [<h1>Ideas</h1>]
+PASS  typing shows an unsaved state  [Unsaved changes]
+PASS  autosave reports the saved state  [All changes saved]
+PASS  autosave wrote the exact bytes to disk  ["# Ideas\n\n- one\n- two\n\n## Details\n\nSome *"]
+PASS  API version matches the saved bytes
+PASS  a stale save shows the conflict banner
+PASS  save state reports the conflict  [Changed on disk]
+PASS  “Save mine anyway” overwrites deliberately  ["# My local edit\n"]
+PASS  CSV file opens as a grid
+PASS  grid shows the data rows  [1]
+PASS  CSV quoted field round-trips with a comma and a newline  ["title,author\nDune,\"Dune, part one\nsecond line\"\n"]
+PASS  CSV content reads back unchanged
+PASS  HTML preview iframe is fully sandboxed  [""]
+PASS  script in the HTML file did not run in the app origin
+PASS  the script is present in the preview source, so only the sandbox stops it
+PASS  no unexpected page errors during the run
+```
+
+The HTML check is the important one: the test file contains
+`<script>window.__fonoPwned = true; document.title = "pwned";</script>`. After the
+preview loads, `window.__fonoPwned` in the app page is still `false`, the iframe's
+`sandbox` attribute is the empty string (no `allow-scripts`, no
+`allow-same-origin`), and Chrome logs "Blocked script execution in
+'about:srcdoc' because the document's frame is sandboxed". The script is present
+in the preview source, so the sandbox, not a missing script, is what stops it.
+
+Screenshots inspected at 1440x900 and 390x844: the Markdown editor with its save
+state and toolbar, the CSV grid with a multi-line quoted cell rendered in full,
+and the mobile editor. Two layout bugs were found and fixed this way: the list
+toolbar stayed visible above the editor (`[hidden]` was losing to a `display:
+flex` class) and a multi-line CSV cell was clipped until cells were measured
+after layout.
+
+### What still does not work
+
+- No syntax highlighting inside the editor and no line numbers: the editor is a
+  textarea. Reason and alternatives are in `docs/decisions.md`.
+- The Markdown preview does not support footnotes, definition lists, math, or
+  inline HTML (inline HTML is escaped and shown as text on purpose).
+- A CSV's first row is treated as the header.
+- Upload is one file at a time; there is no drag-and-drop into the page.
+- No file watcher: changes made outside Fono are noticed by the 5 s version poll
+  while a file is open, and by **Rescan Vault** otherwise.
+- Very large files: text editing stops at 5 MB (`FONO_MAX_EDIT_BYTES`), uploads
+  at 25 MB (`FONO_MAX_UPLOAD_BYTES`).

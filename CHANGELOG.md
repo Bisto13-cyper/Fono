@@ -4,7 +4,93 @@ All notable changes to Fono are recorded here. This project follows
 [Semantic Versioning](https://semver.org/) loosely: the version moves when a
 phase lands, not on every commit.
 
+## [0.2.0] - 2026-12-14
+
+Phase 2: the editors. Content now opens, renders, edits and saves, with a version
+check on every write.
+
+### Added - content API
+
+- `GET /api/files/{id}/content` returns the text, a SHA-256 `version`, the
+  detected line ending and BOM state, and whether the file is editable.
+- `PUT /api/files/{id}/content` saves with a `base_version` check. A mismatch is
+  `409 content_conflict` and nothing on disk changes. `force: true` overwrites
+  deliberately.
+- `GET /api/files/{id}/version` for cheap external-change polling.
+- `GET /api/files/{id}/raw` serves bytes: images inline, everything else as a
+  download with `Content-Security-Policy: sandbox` and `nosniff`, so user HTML
+  can never run in the app origin.
+- `GET /api/files/{id}/asset?path=…` resolves a page's relative assets inside the
+  Vault only.
+- `POST /api/attachments` copies an upload into `assets/` beside the page and
+  returns the exact Markdown snippet to insert.
+- Every write goes through the existing temp-file and atomic-replace path; the
+  index row's size, mtime and modified date are updated in the same request.
+- Text is read as UTF-8 only. A file that is not valid UTF-8 is refused
+  (`415 unsupported_encoding`) instead of being silently mangled. CRLF files and
+  UTF-8 BOMs are preserved across a save.
+
+### Added - editors
+
+- Markdown: editor, live preview, and Edit / Split / Preview modes. The preview
+  renders headings, lists, checklists, tables, links, images, fenced code,
+  quotes, rules, bold, italic, strike and inline code, and escapes everything
+  else, so raw HTML in a page is shown as text.
+- Formatting buttons for bold, italic, heading, list, checklist, quote, link and
+  image, because a phone keyboard has no Markdown characters.
+- Autosave 1.2 s after typing stops, with a visible save state: *Unsaved
+  changes*, *Saving…*, *All changes saved*, *Save failed*, *Changed on disk*.
+- External-change detection: the editor polls the version every 5 s and reloads
+  quietly when the buffer is clean, or shows the conflict banner when it is not.
+- Conflict flow: **Reload from disk** or **Save mine anyway**, plus a discard
+  confirmation when leaving a dirty editor.
+- CSV: table editor with add/rename/reorder/delete rows and columns, sort per
+  column, filter rows, import a CSV file, export a copy. Quoted fields containing
+  commas and newlines round-trip byte for byte.
+- HTML: code editor with a preview in a `sandbox=""` iframe (no scripts, no
+  same-origin), so page JavaScript cannot run and cannot reach the app.
+- JSON: editor with live validity feedback and a Format button.
+- Plain text: editor for any other text type.
+- Images: preview at full width with size and type.
+- Insert image: uploads next to the page and inserts `![name](assets/name)` at
+  the cursor.
+- Mobile: Edit/Preview toggle, wrapping toolbar, 16 px editor text so iOS does
+  not zoom, and the drawer closes on navigation.
+- `Ctrl/Cmd+S` saves, `Tab` indents, `Shift+Tab` outdents, `Enter` continues a
+  list, `Escape` leaves the editor, and a dirty editor warns before the tab
+  closes.
+
+### Changed
+
+- Opening a file now opens the editor instead of showing a "next phase" message.
+- Navigating away from a dirty editor asks before discarding.
+- `[hidden]` now wins over layout classes, which fixes a stale toolbar showing
+  above the editor.
+- The file list refreshes after a save so size and modified date stay true.
+
+### Added - tests and proof
+
+- 31 new pytest tests (136 total): content read/save, version conflict and force,
+  CRLF and BOM preservation, non-UTF-8 refusal, size limits, raw headers, asset
+  traversal, CSV round trip, upload naming and traversal, upload limits.
+- 18 scripted checks in real Chrome against a live server: Markdown edit, preview,
+  autosave, conflict banner and resolution, CSV quoted-field round trip, HTML
+  sandbox, and no unexpected page errors.
+- `docs/verification.md` records both runs with the actual responses.
+
+### Known limits in this version
+
+- The editor is a textarea, not CodeMirror 6: no in-editor syntax highlighting
+  and no line numbers. Recorded with its reason in `docs/decisions.md`.
+- The preview is a local renderer: no footnotes, definition lists, math, or inline
+  HTML.
+- A CSV's first row is the header by convention.
+- No file watcher: external changes are noticed by the 5 s version poll while a
+  file is open, and by **Rescan Vault** otherwise.
+- No search, tags, backlinks or templates yet (Phase 3).
+
 ## [0.1.0] - 2026-12-14
+
 
 First delivery: Phase 0 (design) and Phase 1 (core foundation and file manager).
 
@@ -89,16 +175,13 @@ First delivery: Phase 0 (design) and Phase 1 (core foundation and file manager).
   reopening the Vault.
 - One active Vault at a time.
 
-## [0.2.0] - planned
+## [0.3.0] - planned
 
-Phase 2 - editors:
+Phase 3 - pages and organization:
 
-- Markdown editor with live preview and editor/preview/split modes.
-- CSV table editor with import/export and quoted-field handling.
-- HTML editor with a sandboxed preview (scripts disabled by default).
-- Plain text and JSON editors.
-- Image viewer and attachment insertion with predictable relative paths.
-- Autosave with visible save state, plus external-change and conflict detection
-  before overwrite.
-- Mobile editor controls and menus.
-- Browser upload with size limits, streamed writes and conflict prompts.
+- Page metadata (title, icon, cover) and folder-backed pages.
+- Subpages, breadcrumbs through the page tree.
+- Tags, favorites, recent items, templates.
+- Internal links, backlinks, and link repair after a rename.
+- Global search with SQLite FTS5, filtered and paginated.
+- A file watcher and index reconciliation for external changes.

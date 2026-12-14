@@ -9,7 +9,7 @@ English version of the same instructions.
 
 ## What this release contains
 
-Phase 0 (design) and Phase 1 (core foundation and file manager).
+Phase 0 (design), Phase 1 (core foundation and file manager) and Phase 2 (the editors).
 
 - FastAPI backend, Python, pinned dependencies, laid out per the specification.
 - Vault selection and validation: an existing, writable folder; remembered
@@ -25,7 +25,19 @@ Phase 0 (design) and Phase 1 (core foundation and file manager).
 - Path safety on every request, with atomic writes.
 - Vanilla JS/CSS frontend, responsive from the start, with clear loading, empty
   and error states.
-- pytest suite covering path safety and every file operation.
+- Markdown editor with live preview and Edit / Split / Preview modes.
+- Autosave with a visible save state, external-change polling, and a conflict
+  flow (reload, or overwrite deliberately).
+- CSV table editor: add, rename, reorder and delete rows and columns, sort,
+  filter, import and export, with quoted fields, commas and newlines intact.
+- HTML code editor with a preview in a sandboxed iframe (no scripts, no
+  same-origin), JSON and plain text editors, image preview.
+- Insert an image into a Markdown page: it is copied to `assets/` beside the page
+  and linked with a relative path.
+- Every save carries a content version (SHA-256), so a file changed underneath is
+  refused instead of overwritten.
+- pytest suite covering path safety, every file operation, content versions and
+  uploads.
 
 ## Requirements
 
@@ -77,6 +89,13 @@ pytest
 
 Interactive API docs while the server runs: <http://127.0.0.1:8000/api/docs>
 
+Two runnable transcripts, both needing a server on 127.0.0.1:
+
+```bash
+python scripts/verify_api.py --base-url http://127.0.0.1:8000 --vault /tmp/fono-verify
+python scripts/verify_content.py --base-url http://127.0.0.1:8000 --vault /tmp/fono-content
+```
+
 ## Safety model
 
 - Binds to `127.0.0.1` only.
@@ -88,8 +107,16 @@ Interactive API docs while the server runs: <http://127.0.0.1:8000/api/docs>
 - State-changing requests from a non-local origin are refused.
 - No user HTML or JavaScript is ever executed in the app origin.
 
+## Editors
+
+Open any file from the list (double click, or the row menu). Markdown gets
+Edit / Split / Preview, formatting buttons for touch, autosave, and a conflict
+banner when the file changes on disk. CSV opens as a table; HTML opens as code
+beside a sandboxed preview; JSON validates as you type; images preview.
+`Ctrl/Cmd+S` saves immediately.
+
 ## Next phase
 
-Editors (Markdown with live preview, CSV grid, sandboxed HTML preview, plain
-text/JSON, image viewer), autosave with conflict detection, attachment insertion,
-mobile editor controls, and browser upload with conflict handling.
+Phase 3: page metadata and folder-backed pages, subpages, tags, favourites,
+recent items, templates, internal links and backlinks, global search with FTS5,
+and a file watcher.

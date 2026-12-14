@@ -72,6 +72,38 @@ export const api = {
   closeVault: () => request('/vault/close', { method: 'POST' }),
 
   listFiles: (params) => request('/files', { params }),
+  getContent: (id) => request(`/files/${encodeURIComponent(id)}/content`),
+  saveContent: (id, payload) =>
+    request(`/files/${encodeURIComponent(id)}/content`, { method: 'PUT', body: payload }),
+  getVersion: (id) => request(`/files/${encodeURIComponent(id)}/version`),
+  uploadAttachment: async (pageId, file, name) => {
+    const form = new FormData();
+    form.append('page_id', pageId);
+    form.append('file', file, file.name);
+    if (name) form.append('name', name);
+    const response = await fetch(new URL(`${BASE}/attachments`, window.location.origin), {
+      method: 'POST',
+      body: form,
+    });
+    const text = await response.text();
+    let payload = null;
+    if (text) {
+      try {
+        payload = JSON.parse(text);
+      } catch {
+        payload = null;
+      }
+    }
+    if (!response.ok) {
+      const error = (payload && payload.error) || {};
+      throw new ApiError(error.message || 'The upload failed.', {
+        status: response.status,
+        code: error.code,
+        details: error.details,
+      });
+    }
+    return payload;
+  },
   getItem: (id) => request(`/files/${encodeURIComponent(id)}`),
   createFile: (payload) => request('/files', { method: 'POST', body: payload }),
   createFolder: (payload) => request('/folders', { method: 'POST', body: payload }),

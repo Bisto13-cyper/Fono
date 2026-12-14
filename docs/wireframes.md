@@ -111,3 +111,51 @@ Notes:
 Tabs, the editor pane, the properties panel, search, and the command palette
 belong to later phases. The layout reserves no space for them yet, so the file
 manager stays a clean single-column workspace until the editor arrives.
+
+## Editor panel (Phase 2)
+
+Opening a file replaces the list with the editor; the sidebar and breadcrumbs
+stay, so the way back is always visible.
+
+```
+┌───────────────┬──────────────────────────────────────────────────────────────┐
+│ VAULT         │ vault / Notes                                                │
+│               │ ┌──────────────────────────────────────────────────────────┐ │
+│ ▾ All files   │ │ Back to files  Ideas.md        [All changes saved] [Save]│ │
+│   ▸ Home      │ │                Notes/Ideas.md · Page · 54 B · just now   │ │
+│   ▾ Notes     │ ├──────────────────────────────────────────────────────────┤ │
+│   ▸ Projects  │ │ [B][I][H2][List][Todo][Quote][Link][Image]   [Edit|Split|Preview] │
+│   ▸ Tables    │ ├───────────────────────────┬──────────────────────────────┤ │
+│               │ │ # Ideas                   │ Ideas                        │ │
+│               │ │                           │                              │ │
+│               │ │ - one                     │ • one                        │ │
+│               │ │ - two                     │ • two                        │ │
+│               │ │                           │                              │ │
+│               │ │ ## Details                │ Details                      │ │
+│               │ │                           │                              │ │
+│               │ │ Some **bold** text.       │ Some bold text.              │ │
+│               │ └───────────────────────────┴──────────────────────────────┘ │
+│ Trash         │  editor (mono)              preview (rendered)               │
+│ Rescan Vault  │                                                              │
+│ Change Vault  │                                                              │
+└───────────────┴──────────────────────────────────────────────────────────────┘
+```
+
+- **Save state** is always on screen: *All changes saved*, *Unsaved changes*,
+  *Saving…*, *Save failed*, *Changed on disk*. It is a label, not a colour alone.
+- **Conflict banner** spans the panel under the header with two buttons:
+  *Reload from disk* and *Save mine anyway*. It appears when the version poll or
+  a save finds the file changed underneath.
+- **Modes**: Split is the desktop default; on a phone the default is Edit and the
+  switcher has two options, because two panes do not fit.
+- **CSV** replaces the panes with a grid: a header row of inputs (rename in
+  place), a `⋮` per column and per row for insert / move / delete / sort, a filter
+  box, and Import/Export in the toolbar. Cells are textareas so a quoted field
+  with a newline can be edited without being flattened; the grid scrolls
+  horizontally on a phone instead of collapsing into cards.
+- **HTML** shows code beside a preview iframe with `sandbox=""` (no scripts, no
+  same-origin). Nothing from the page can run in the app.
+- **Images** open as a centred preview with size and type; other binaries show a
+  details panel with a download link.
+- Leaving a dirty editor asks before discarding, and closing the tab warns.
+

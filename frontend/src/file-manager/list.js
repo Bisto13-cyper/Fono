@@ -12,7 +12,7 @@ const COLUMNS = [
 
 function rowActionsFor(item) {
   const actions = [];
-  if (item.kind === 'folder') actions.push({ key: 'open', label: 'Open' });
+  actions.push({ key: 'open', label: item.kind === 'folder' ? 'Open folder' : 'Open' });
   actions.push({ key: 'rename', label: 'Rename' });
   actions.push({ key: 'move', label: 'Move to…' });
   actions.push({ key: 'copy', label: 'Copy to…' });

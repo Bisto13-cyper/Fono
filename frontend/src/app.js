@@ -19,6 +19,7 @@ import { renderEmpty, renderError, renderSkeleton } from './components/states.js
 import { promptDialog, confirmDialog, folderPickerDialog } from './components/dialogs.js';
 import { toast, toastError } from './components/toast.js';
 import { setupShell } from './layouts/shell.js';
+import { EditorPanel } from './pages/editor-panel.js';
 
 const els = {
   app: document.getElementById('app'),
@@ -28,6 +29,7 @@ const els = {
   content: document.getElementById('content'),
   pager: document.getElementById('pager'),
   vaultChip: document.getElementById('vault-chip'),
+  editor: document.getElementById('editor'),
   navTrash: document.getElementById('nav-trash'),
   navRescan: document.getElementById('nav-rescan'),
   navSwitch: document.getElementById('nav-switch'),
@@ -38,10 +40,22 @@ let lastTreeKey = null;
 let lastContentKey = null;
 let shell = null;
 
+const editorPanel = new EditorPanel({
+  host: els.editor,
+  onClose: async () => {
+    setState({ editorOpen: false });
+    await actions.loadFiles({ folderId: state.folderId, page: state.page });
+  },
+  onSaved: () => {
+    // The list shows size and modified date, so keep it in step with saves.
+    actions.loadFiles({ folderId: state.folderId, page: state.page, keepSelection: true });
+  },
+});
+
 const tree = new FolderTree({
   root: els.tree,
   onSelect: (folderId) => {
-    actions.loadFiles({ folderId, page: 1 });
+    navigate(folderId);
   },
   getCurrentFolderId: () => state.folderId,
 });
@@ -53,6 +67,18 @@ actions.setRefreshHook(async () => {
 });
 
 /* ---------------------------------------------------------------- actions */
+
+/**
+ * Move to a folder, leaving the editor first. The editor asks before throwing
+ * away unsaved changes, and a cancelled prompt keeps the user where they were.
+ */
+async function navigate(folderId) {
+  if (state.editorOpen) {
+    const closed = await editorPanel.close();
+    if (!closed) return;
+  }
+  await actions.loadFiles({ folderId, page: 1 });
+}
 
 async function withBusy(fn, successMessage) {
   setState({ busy: true });
@@ -170,7 +196,7 @@ async function handleItemAction(action, item) {
       if (item.kind === 'folder') {
         await actions.loadFiles({ folderId: item.id, page: 1 });
       } else {
-        toast('Opening and editing files arrives in the next phase.');
+        await openInEditor(item);
       }
       return;
     case 'rename':
@@ -186,11 +212,16 @@ async function handleItemAction(action, item) {
   }
 }
 
+async function openInEditor(item) {
+  setState({ editorOpen: true, selectionId: item.id });
+  await editorPanel.openItem(item);
+}
+
 async function handleOpenItem(item) {
   if (item.kind === 'folder') {
     await actions.loadFiles({ folderId: item.id, page: 1 });
   } else {
-    toast('Opening and editing files arrives in the next phase.');
+    await openInEditor(item);
   }
 }
 
@@ -279,6 +310,7 @@ function contentKey() {
     state.page,
     renderSortState(),
     state.pageSize,
+    state.dataVersion,
     state.items.length,
     state.trash.items.length,
     state.error || '',
@@ -468,10 +500,17 @@ function render() {
     renderBreadcrumbs(els.breadcrumbs, {
       crumbs: state.breadcrumbs,
       vaultName: state.vault.name,
-      onNavigate: (crumb) =>
-        actions.loadFiles({ folderId: crumb.rel_path === '' ? null : crumb.id, page: 1 }),
+      onNavigate: (crumb) => navigate(crumb.rel_path === '' ? null : crumb.id),
     });
   }
+
+  // The editor takes over the main column; the list stays untouched underneath.
+  const editing = state.editorOpen;
+  els.content.hidden = editing;
+  els.pager.hidden = editing;
+  els.toolbar.hidden = editing;
+  renderTreeIfNeeded();
+  if (editing) return;
 
   renderToolbar(els.toolbar, {
     mode: state.mode,
@@ -484,7 +523,7 @@ function render() {
       move: handleMove,
       copy: handleCopy,
       delete: handleDelete,
-      backToFiles: () => actions.loadFiles({ folderId: state.folderId, page: 1 }),
+      backToFiles: () => navigate(state.folderId),
       purgeExpired: handlePurgeExpired,
     },
   });
@@ -497,11 +536,29 @@ function render() {
 /* ---------------------------------------------------------------- startup */
 
 function bindStaticHandlers() {
-  els.navTrash.addEventListener('click', () => actions.loadTrash(1));
+  els.navTrash.addEventListener('click', async () => {
+    if (state.editorOpen) {
+      const closed = await editorPanel.close();
+      if (!closed) return;
+    }
+    await actions.loadTrash(1);
+  });
   els.navRescan.addEventListener('click', handleRescan);
   els.navSwitch.addEventListener('click', handleSwitchVault);
 
+  // A dirty editor is a real unsaved change, so warn before leaving the page.
+  window.addEventListener('beforeunload', (event) => {
+    if (editorPanel && editorPanel.dirty) {
+      event.preventDefault();
+      event.returnValue = '';
+    }
+  });
+
   document.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && state.editorOpen && !document.querySelector('dialog[open]')) {
+      editorPanel.close();
+      return;
+    }
     if (event.key !== 'Delete' && event.key !== 'F2') return;
     const active = document.activeElement;
     if (!active || !active.closest('tbody')) return;

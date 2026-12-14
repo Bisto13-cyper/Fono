@@ -97,6 +97,7 @@ export async function loadFiles({
     const resolvedFolderId = data.folder.rel_path === '' ? null : data.folder.id;
     setState({
       status: 'ready',
+      dataVersion: state.dataVersion + 1,
       items: data.items,
       pagination: data.pagination,
       folder: data.folder,
@@ -121,6 +122,7 @@ export async function loadTrash(page = 1) {
     setState({
       mode: 'trash',
       status: 'ready',
+      dataVersion: state.dataVersion + 1,
       trash: {
         items: data.items,
         pagination: data.pagination,

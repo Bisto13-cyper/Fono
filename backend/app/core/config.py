@@ -19,10 +19,12 @@ from pathlib import Path
 from typing import Any, Dict, Optional, Tuple
 
 APP_NAME = "Fono"
-VERSION = "0.1.0"
+VERSION = "0.2.0"
 
 DEFAULT_PAGE_SIZE = 50
 MAX_PAGE_SIZE = 500
+DEFAULT_MAX_EDIT_BYTES = 5 * 1024 * 1024      # 5 MB for the text editors
+DEFAULT_MAX_UPLOAD_BYTES = 25 * 1024 * 1024   # 25 MB per attachment upload
 DEFAULT_TRASH_RETENTION_DAYS = 30
 TRASH_RETENTION_ENV = "FONO_TRASH_RETENTION_DAYS"
 
@@ -63,6 +65,8 @@ class Settings:
     trash_retention_days: int = DEFAULT_TRASH_RETENTION_DAYS
     scan_on_open: bool = True
     extra_origins: Tuple[str, ...] = field(default_factory=tuple)
+    max_edit_bytes: int = DEFAULT_MAX_EDIT_BYTES
+    max_upload_bytes: int = DEFAULT_MAX_UPLOAD_BYTES
 
     @property
     def config_path(self) -> Path:
@@ -89,6 +93,8 @@ def load_settings() -> Settings:
     ``FONO_TRASH_RETENTION_DAYS``  Trash retention in days (default 30)
     ``FONO_SCAN_ON_OPEN``          rescan the Vault when it is opened (default on)
     ``FONO_EXTRA_ORIGINS``         comma separated extra origins for CORS
+    ``FONO_MAX_EDIT_BYTES``        largest file the text editors will open (default 5 MB)
+    ``FONO_MAX_UPLOAD_BYTES``      largest attachment upload (default 25 MB)
     """
 
     data_dir = Path(
@@ -110,6 +116,10 @@ def load_settings() -> Settings:
         ),
         scan_on_open=_env_bool("FONO_SCAN_ON_OPEN", True),
         extra_origins=extra,
+        max_edit_bytes=max(1024, _env_int("FONO_MAX_EDIT_BYTES", DEFAULT_MAX_EDIT_BYTES)),
+        max_upload_bytes=max(
+            1024, _env_int("FONO_MAX_UPLOAD_BYTES", DEFAULT_MAX_UPLOAD_BYTES)
+        ),
     )
 
 

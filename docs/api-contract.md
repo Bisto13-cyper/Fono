@@ -1,7 +1,8 @@
 # Fono API contract - Phase 1
 
-Status: **final for Phase 1**. The endpoints and shapes below are what
-`backend/app` implements today and what `frontend/src` calls.
+Status: **final for Phase 1 and Phase 2**. The endpoints and shapes below are
+what `backend/app` implements today and what `frontend/src` calls. Section 7
+adds the content endpoints the editors use.
 
 - Base URL: `http://127.0.0.1:8000`
 - All endpoints live under `/api`
@@ -48,6 +49,17 @@ Every error uses one envelope:
 | 400 | `not_a_folder` | A file id was used where a folder is required |
 | 400 | `invalid_sort`, `invalid_order`, `invalid_kind`, `invalid_page`, `invalid_page_size` | Bad listing parameters |
 | 400 | `confirmation_required` | Permanent delete without `confirm: true` |
+| 400 | `base_version_required` | Save without a `base_version` and without `force` |
+| 400 | `not_a_file` | Content requested for a folder |
+| 400 | `invalid_content` | Content was not a string |
+| 400 | `empty_upload` | Uploaded file had no bytes |
+| 400 | `filename_required` | Upload had no file name |
+| 400 | `asset_not_found` | The referenced asset does not exist (404 in practice) |
+| 409 | `content_conflict` | The file changed on disk since `base_version` |
+| 413 | `content_too_large` | New content above `max_edit_bytes` |
+| 413 | `file_too_large` | Upload above `max_upload_bytes` |
+| 415 | `not_editable` | Content write to a non-text type |
+| 415 | `unsupported_encoding` | File is not valid UTF-8 |
 | 403 | `vault_path_not_writable` | Folder is not writable |
 | 403 | `untrusted_origin` | State-changing request from a non-local origin |
 | 404 | `vault_not_configured` | No Vault is open yet |
@@ -376,6 +388,138 @@ Use it after files changed outside Fono. Symlinks are skipped, never followed.
 
 ---
 
+## 7. Content (Phase 2)
+
+Text files are read and written as UTF-8. Anything that is not valid UTF-8 is
+refused rather than mangled (`415 unsupported_encoding`), and anything that is
+not a text type is preview-only (`415 not_editable`).
+
+### Versions
+
+Every content response carries a `version`: the SHA-256 of the bytes on disk.
+Sending it back as `base_version` on save is what makes overwriting impossible
+by accident. A mismatch returns `409 content_conflict` with both versions and
+the disk's size and timestamp, so the client can offer "reload" or "save mine".
+
+### `GET /api/files/{item_id}/content`
+
+```json
+{
+  "item": { "...": "item object" },
+  "version": "647ef5878159dcceb7f75f823e325fdf4e4e34aec6e6f84b0b1d23fdc03c827e",
+  "size_bytes": 21,
+  "modified_at": "2026-12-14T15:06:29+00:00",
+  "is_text": true,
+  "editable": true,
+  "encoding": "utf-8",
+  "line_ending": "lf",
+  "had_bom": false,
+  "max_edit_bytes": 5242880,
+  "reason": null,
+  "content": "# Ideas\n\n- one\n- two\n",
+  "saved_at": null
+}
+```
+
+- `content` is `null` for non-text files, and omitted when the file is larger
+  than `max_edit_bytes` (`editable: false`, with `reason` set).
+- `content` is always LF-normalized. `line_ending` says how the file is stored
+  (`lf` or `crlf`) and the writer restores it on save.
+- `had_bom` says whether the file starts with a UTF-8 BOM; it is preserved.
+
+### `PUT /api/files/{item_id}/content`
+
+```json
+{
+  "content": "# Ideas\n\n- one\n- two\n",
+  "base_version": "25930e05…",
+  "force": false,
+  "line_ending": null,
+  "had_bom": null
+}
+```
+
+| Field | Notes |
+| --- | --- |
+| `content` | Full new text. Required. |
+| `base_version` | Version you last read. Required unless `force` is true. |
+| `force` | `true` writes even if the version does not match. Explicit only. |
+| `line_ending` | `lf` or `crlf`. Omit to keep the file's current style. |
+| `had_bom` | Omit to keep the file's current BOM state. |
+
+Returns the same shape as `GET`, plus `saved_at`. The write goes through a temp
+file in `.fono/cache/tmp/` and an atomic `os.replace`, then the index row's
+size, mtime and modified date are updated in the same request.
+
+Refusals:
+
+| Status | Code | When |
+| --- | --- | --- |
+| 400 | `base_version_required` | No `base_version` and no `force` |
+| 409 | `content_conflict` | The file changed since `base_version` |
+| 413 | `content_too_large` | New content is above `max_edit_bytes` |
+| 415 | `not_editable` | Not a text type |
+| 415 | `unsupported_encoding` | Not valid UTF-8 (on read) |
+| 400 | `not_a_file` | The id is a folder |
+| 404 | `file_missing` | The file is gone from disk |
+
+### `GET /api/files/{item_id}/version`
+
+```json
+{
+  "item_id": "b81f161d-…",
+  "version": "deb772266c5d7ef5a5070c03872408fdbf4ff9b149db655c51945f1e7c5d30b3",
+  "size_bytes": 7,
+  "modified_at": "2026-12-14T15:06:30+00:00"
+}
+```
+
+Cheap poll for "did this change on disk while I was editing?". The editor calls
+it every 5 seconds.
+
+### `GET /api/files/{item_id}/raw`
+
+Serves the bytes. Images (`png`, `jpeg`, `gif`, `webp`, `bmp`, `avif`) are
+`inline`; SVG is `inline` with a sandboxing CSP; everything else is delivered as
+`Content-Disposition: attachment` with `Content-Security-Policy: sandbox;
+default-src 'none'` and `X-Content-Type-Options: nosniff`, so a user's HTML can
+never execute in the app's origin even if opened directly.
+
+### `GET /api/files/{item_id}/asset?path=assets/logo.png`
+
+Serves a file referenced by a page, resolved relative to that page's folder
+inside the Vault. `..` segments and absolute paths are refused
+(`400 path_traversal` / `400 absolute_path`); a missing asset is
+`404 asset_not_found`. This is what makes `![x](assets/logo.png)` work in the
+preview without exposing the filesystem.
+
+### `POST /api/attachments` (multipart)
+
+| Field | Notes |
+| --- | --- |
+| `page_id` | Page the attachment belongs to (a file id, or a folder for a folder-backed page) |
+| `file` | The file to copy in. Capped by `max_upload_bytes` (default 25 MB) |
+| `name` | Optional name to store it under |
+
+The destination is fixed: `assets/<name>` beside the page (inside the folder for
+a folder-backed page), created if missing, unique-named if taken.
+
+```json
+{
+  "item": { "...": "item object for Notes/assets/diagram.png" },
+  "markdown_path": "assets/diagram.png",
+  "markdown_snippet": "![diagram](assets/diagram.png)",
+  "page_rel_path": "Notes/Ideas.md",
+  "bytes_written": 16,
+  "created_assets_folder": true
+}
+```
+
+Refusals: `400 invalid_name` (traversing or reserved name), `400 empty_upload`,
+`413 file_too_large`, `404 item_not_found`.
+
+---
+
 ## Reserved for later phases
 
 These appear in the specification but are **not** implemented in Phase 1, so the
@@ -383,7 +527,6 @@ frontend does not call them:
 
 | Endpoint | Phase |
 | --- | --- |
-| `GET /api/files/{id}/content`, `PUT /api/files/{id}/content` | 2 (editors, version checks) |
 | `GET /api/search` | 3 (FTS5) |
 | `GET /api/tags` and tag mutations | 3 |
 | `/api/pages`, links, backlinks, favorites, recent | 3 |

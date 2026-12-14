@@ -19,7 +19,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 
 from .api.errors import register_exception_handlers
-from .api.routes import files, folders, health, index, items, trash, vaults
+from .api.routes import content, files, folders, health, index, items, trash, vaults
 from .core.config import APP_NAME, VERSION, Settings, load_settings
 from .core.security import OriginGuardMiddleware
 from .services.vault_service import VaultManager
@@ -76,6 +76,8 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
     app.include_router(folders.router, prefix="/api")
     app.include_router(items.router, prefix="/api")
     app.include_router(trash.router, prefix="/api")
+    app.include_router(content.router, prefix="/api")
+    app.include_router(content.attachments_router, prefix="/api")
     app.include_router(index.router, prefix="/api")
 
     if FRONTEND_DIR.is_dir():
