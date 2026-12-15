@@ -21,7 +21,11 @@ import urllib.request
 from dataclasses import dataclass
 from typing import Any, Callable, Dict, Iterable, List, Optional
 
-NOTION_VERSION = "2022-06-28"
+from .notion_ids import NotAnId, normalize_id
+
+#: The version Notion documents today. Every request sends it, because a
+#: missing or retired version is a 400 (missing_version), not a warning.
+NOTION_VERSION = "2026-12-01"
 NOTION_BASE = "https://api.notion.com/v1"
 GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token"
 SHEETS_BASE = "https://sheets.googleapis.com/v4/spreadsheets"
@@ -44,9 +48,33 @@ HINTS_AR = {
     "local_file_exists": "فيه ملف بنفس الاسم. لو عايز تستبدله اختار الاستبدال، وفونو بياخد نسخة احتياطية.",
     "replace_not_confirmed": "الاستبدال محتاج تأكيد. لو متأكد فعّل الخيار وجرب تاني.",
     "provider_error": "الخدمة ردت بخطأ. جرّب تاني، ولو كرر راجع الإعدادات.",
+    "not_a_page": "اللينك ده لقاعدة بيانات مش صفحة. افتح الصفحة اللي جواها وانسخ لينك الصفحة نفسه.",
+    "notion_bad_url": "اللينك اللي اتلصق مش صح. الصق لينك الصفحة من Notion أو الـ id بتاعها بس.",
+    "notion_validation_error": "Notion رفض الطلب لأن فيه حقل مش مطابق. الرسالة تحت بتقول أنهي حقل.",
+    "notion_bad_request": "Notion مش فاهم الطلب ده. حدّث فونو وجرب تاني.",
+    "notion_version": "نسخة واجهة Notion مش مدعومة. حدّث فونو وجرب تاني.",
+    "children_unavailable": "الصفحة متشاركة بس محتواها الداخلي مش متشارك. الاستيراد جاب العنوان واللينك بس.",
+    "invalid_page_id": "مفيش id للصفحة في الكلام اللي اتلصق. الصق لينك الصفحة من Notion.",
 }
 
 #: Statuses worth retrying: the provider is busy, not wrong.
+#: How Notion's documented error codes map onto Fono's own codes. Keeping the
+#: mapping in one table means a new endpoint cannot invent a new silence.
+NOTION_CODES = {
+    "unauthorized": ("invalid_credentials", 401),
+    "invalid_grant": ("invalid_credentials", 401),
+    "restricted_resource": ("permission_denied", 403),
+    "object_not_found": ("not_found", 404),
+    "validation_error": ("notion_validation_error", 400),
+    "invalid_request_url": ("notion_bad_url", 400),
+    "invalid_request": ("notion_bad_request", 400),
+    "invalid_json": ("notion_bad_request", 400),
+    "missing_version": ("notion_version", 400),
+    "invalid_beta": ("notion_version", 400),
+    "conflict_error": ("provider_error", 409),
+    "rate_limited": ("rate_limited", 429),
+}
+
 RETRY_STATUSES = {429, 500, 502, 503, 504}
 MAX_ATTEMPTS = 3
 
@@ -137,6 +165,28 @@ class NotionPage:
     parent_id: Optional[str]
 
 
+def _notion_id(value: str) -> str:
+    """The id Notion accepts, or a clear error.
+
+    Every Notion path goes through here, so a pasted link can never reach the
+    API as a path segment. ``Invalid request URL`` was exactly that bug.
+    """
+
+    try:
+        return normalize_id(value)
+    except NotAnId as error:
+        raise ProviderError(
+            "invalid_page_id",
+            "That is not a Notion page id or link. Paste the page link from "
+            "Notion, or the 32 characters from it.",
+            status=400,
+            details={
+                "input": (value or "")[:200],
+                "expected": "a Notion link or a 32-character page id",
+            },
+        ) from error
+
+
 class NotionProvider:
     """The parts of the Notion API Fono uses: search, blocks, create page."""
 
@@ -170,35 +220,63 @@ class NotionProvider:
             on_retry=getattr(self, "on_retry", None),
         )
         data = _json(raw)
-        if status in (401, 403):
-            raise ProviderError(
-                "invalid_credentials",
-                "Notion refused the token. Check the integration secret and that the "
-                "page is shared with the integration.",
-                status=401,
-            )
-        if status == 404:
-            raise ProviderError(
-                "not_found",
-                "Notion could not find that page. Share it with the integration first.",
-                status=404,
-            )
-        if status == 429:
-            raise ProviderError(
-                "rate_limited",
-                "Notion is rate limiting this integration. Try again in a moment.",
-                status=429,
-            )
         if status >= 400:
-            message = ""
-            if isinstance(data, dict):
-                message = str(data.get("message") or "")
-            raise ProviderError(
-                "provider_error",
-                f"Notion returned {status}" + (f": {message}" if message else "."),
-                status=502,
-            )
+            raise self._error(status, method, path, data)
         return data
+
+    def _error(self, status: int, method: str, path: str, data) -> ProviderError:
+        """Turn a Notion error body into an error the user can act on.
+
+        The status, the Notion code, the Notion message and the request that
+        failed are all kept in ``details``, so the job log and the screen can
+        show exactly what Notion objected to. The body is never swallowed.
+        """
+
+        notion_code = ""
+        notion_message = ""
+        if isinstance(data, dict):
+            notion_code = str(data.get("code") or "")
+            notion_message = str(data.get("message") or "")
+        details = {
+            "provider": "notion",
+            "notion_status": status,
+            "notion_code": notion_code,
+            "notion_message": notion_message,
+            "request": f"{method} {path}",
+            "notion_version": NOTION_VERSION,
+        }
+        if isinstance(data, dict) and data.get("request_id"):
+            details["notion_request_id"] = str(data["request_id"])
+
+        # A body without a code still has a status, and the status is enough to
+        # pick the right sentence. Notion does send bare bodies from proxies.
+        by_status = {
+            401: ("invalid_credentials", 401),
+            403: ("permission_denied", 403),
+            404: ("not_found", 404),
+            429: ("rate_limited", 429),
+        }
+        code, ours = NOTION_CODES.get(
+            notion_code,
+            by_status.get(status, ("provider_error", 502 if status >= 500 else 400)),
+        )
+        # The message keeps Notion's own words, because they name the field.
+        if notion_message:
+            message = f"Notion {status} {notion_code or 'error'}: {notion_message}"
+        else:
+            message = f"Notion returned {status} for {method} {path}."
+        if code == "invalid_credentials":
+            message = (
+                "Notion refused the token. Check the integration secret and that the "
+                "page is shared with the integration."
+            )
+        elif code == "not_found":
+            message = (
+                "Notion could not find that page. Share it with the integration first."
+            )
+        elif code == "rate_limited":
+            message = "Notion is rate limiting this integration. Try again in a moment."
+        return ProviderError(code, message, status=ours, details=details)
 
     # -- operations ------------------------------------------------------
     def search_pages(
@@ -248,31 +326,100 @@ class NotionProvider:
                 if isinstance(owner.get("workspace"), dict)
                 else ""
             )
-        pages = self.search_pages(page_size=5, max_pages=1)
-        return {
-            "ok": True,
-            "detail": {
-                "name": str(me.get("name", "")) if isinstance(me, dict) else "",
-                "type": str(me.get("type", "")) if isinstance(me, dict) else "",
-                "workspace": workspace,
-                "visible_pages_sample": len(pages),
-                "first_pages": [page.title for page in pages[:5]],
-            },
+        pages = self.search_pages(page_size=100, max_pages=1)
+        first = pages[0] if pages else None
+        detail = {
+            "name": str(me.get("name", "")) if isinstance(me, dict) else "",
+            "type": str(me.get("type", "")) if isinstance(me, dict) else "",
+            "workspace": workspace,
+            "pages_visible": len(pages),
+            "visible_pages_sample": len(pages),
+            "first_pages": [page.title for page in pages[:5]],
+            "first_page_id": first.id if first else "",
+            "first_page_title": first.title if first else "",
         }
+        if not pages:
+            # Nothing shared is the most common reason an import fails later,
+            # so say it here, before the user tries one.
+            detail["warning"] = (
+                "The token works, but no page is shared with this integration yet. "
+                "Open a page in Notion, choose ... > Connections, and add it."
+            )
+            detail["hint_ar"] = HINTS_AR["not_found"]
+        return {"ok": True, "detail": detail}
 
     def get_page(self, page_id: str) -> NotionPage:
-        return _page_from_notion(self._call("GET", f"/pages/{page_id}"))
+        return _page_from_notion(self._call("GET", f"/pages/{_notion_id(page_id)}"))
 
-    def list_blocks(self, block_id: str) -> List[dict]:
+    def object_kind(self, object_id: str) -> str:
+        """What kind of Notion object this id is: page, database, data_source.
+
+        Notion answers 400 or 404 when a database id is used in a page URL, and
+        the message does not say the id was a database. Asking the two other
+        endpoints turns that into a sentence the user can act on.
+        """
+
+        safe_id = _notion_id(object_id)
+        for path, kind in (
+            (f"/databases/{safe_id}", "database"),
+            (f"/data_sources/{safe_id}", "data_source"),
+        ):
+            try:
+                data = self._call("GET", path)
+            except ProviderError as error:
+                if error.details.get("notion_status") in (400, 404):
+                    continue
+                raise
+            if isinstance(data, dict) and data.get("object") == kind:
+                return kind
+        return "unknown"
+
+    def resolve_page(self, page_id: str) -> NotionPage:
+        """Fetch the page, or explain that the id belongs to something else."""
+
+        try:
+            return self.get_page(page_id)
+        except ProviderError as error:
+            if error.details.get("notion_status") not in (400, 404):
+                raise
+            kind = self.object_kind(page_id)
+            if kind in ("database", "data_source"):
+                details = dict(error.details)
+                details.update(
+                    {
+                        "object_kind": kind,
+                        "object_id": page_id,
+                        "hint_ar": HINTS_AR["not_a_page"],
+                    }
+                )
+                raise ProviderError(
+                    "not_a_page",
+                    f"That id is a Notion {kind.replace('_', ' ')}, not a page. "
+                    "Open a page inside it and copy that page's link instead.",
+                    status=400,
+                    details=details,
+                ) from error
+            raise
+
+    def list_blocks(self, block_id: str, *, max_pages: int = 200) -> List[dict]:
+        """Every child block, following ``next_cursor``.
+
+        A page with more than 100 blocks used to be truncated at the first
+        response; the cursor is what makes a long page import whole.
+        """
+
         blocks: List[dict] = []
         cursor = None
-        while True:
-            path = f"/blocks/{block_id}/children?page_size=100"
+        safe_id = _notion_id(block_id)
+        for _ in range(max(1, max_pages)):
+            path = f"/blocks/{safe_id}/children?page_size=100"
             if cursor:
                 path += f"&start_cursor={urllib.parse.quote(cursor)}"
             data = self._call("GET", path)
-            blocks.extend(data.get("results", []) if isinstance(data, dict) else [])
-            if not isinstance(data, dict) or not data.get("has_more"):
+            if not isinstance(data, dict):
+                break
+            blocks.extend(data.get("results", []))
+            if not data.get("has_more"):
                 break
             cursor = data.get("next_cursor")
             if not cursor:
@@ -293,7 +440,7 @@ class NotionProvider:
 
     def create_page(self, parent_page_id: str, title: str, blocks: List[dict]) -> NotionPage:
         body = {
-            "parent": {"page_id": parent_page_id},
+            "parent": {"page_id": _notion_id(parent_page_id)},
             "properties": {
                 "title": [{"type": "text", "text": {"content": title[:2000]}}]
             },
@@ -318,7 +465,11 @@ def _page_from_notion(item: Any) -> NotionPage:
         title=title or "Untitled",
         url=str(item.get("url", "")),
         last_edited_time=item.get("last_edited_time"),
-        parent_id=parent.get("page_id") or parent.get("database_id"),
+        parent_id=(
+            parent.get("page_id")
+            or parent.get("database_id")
+            or parent.get("data_source_id")
+        ),
     )
 
 

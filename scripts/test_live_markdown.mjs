@@ -120,8 +120,8 @@ for (const [name, source] of CASES) {
 const UNSUPPORTED = [
   ['nested list', '- parent\n  - child'],
   ['html block', '<div class="note">raw html</div>'],
-  ['footnote', 'Text with a note.[^1]\n\n[^1]: The note.'],
-  ['math', '$$e = mc^2$$'],
+  ['directive', ':::note\nkept as written\n:::'],
+  ['html aside', '<aside>\nkept as written\n</aside>'],
   ['heading 5', '##### Deep heading'],
 ];
 for (const [name, source] of UNSUPPORTED) {
@@ -251,6 +251,135 @@ check(
     return block.dataset.type === 'heading' && block.dataset.level === '2' && block.getAttribute('dir') === 'rtl';
   })(),
 );
+
+// ---------------------------------------------------------------- 0.7 blocks
+const nestedToggles = [
+  '<details>',
+  '<summary>Level one</summary>',
+  '',
+  'The outer body.',
+  '',
+  '<details>',
+  '<summary>Level two</summary>',
+  '',
+  'The middle body.',
+  '',
+  '<details>',
+  '<summary>Level three</summary>',
+  '',
+  'The deepest body.',
+  '',
+  '</details>',
+  '',
+  '</details>',
+  '',
+  '</details>',
+].join('\n');
+
+check(
+  'three levels of nested toggles round-trip unchanged',
+  roundTrip(nestedToggles) === nestedToggles,
+  JSON.stringify(roundTrip(nestedToggles).slice(0, 120)),
+);
+
+const nested = parseBlocks(nestedToggles)[0];
+check(
+  'the parser keeps each toggle inside its own parent',
+  nested.type === 'toggle' &&
+    nested.children[0].type === 'paragraph' &&
+    nested.children[1].type === 'toggle' &&
+    nested.children[1].children[1].type === 'toggle' &&
+    nested.children[1].children[1].children[0].text === 'The deepest body.',
+  JSON.stringify(nested.children.map((child) => child.type)),
+);
+
+const newBlocks = [
+  ['a callout', '> [!note] Careful\n> The second line.'],
+  ['a callout with no body', '> [!warning] Read this first'],
+  ['a table of contents', '[toc]'],
+  ['math', '$$\ne = mc^2\n$$'],
+  ['a footnote', '[^1]: The note itself.'],
+  ['a bookmark', '[Notion](https://www.notion.so/product)'],
+  ['an image with a caption', '![A map](/assets/map.png "The route we took")'],
+  ['a table with alignment', '| Left | Middle | Right |\n| :--- | :---: | ---: |\n| a | b | c |'],
+  ['a code block with a language', '```python\nprint("hello")\n```'],
+  ['a code block with no language', '```\nplain text\n```'],
+];
+
+for (const [name, source] of newBlocks) {
+  check(`${name} round-trips unchanged`, roundTrip(source) === source, JSON.stringify(roundTrip(source)));
+}
+
+// The rendered editor, not just the text.
+const rich = createLiveMarkdownEditor({
+  initial: [
+    '# Plan',
+    '',
+    '[toc]',
+    '',
+    nestedToggles,
+    '',
+    '> [!warning] Watch out',
+    '> The tide comes in fast.',
+    '',
+    '```js',
+    'const x = 1; // one',
+    '```',
+    '',
+    '$$\ne = mc^2\n$$',
+    '',
+    '[^1]: The note itself.',
+    '',
+    '[Notion](https://www.notion.so/product)',
+    '',
+    '![A map](/assets/map.png "The route we took")',
+  ].join('\n'),
+});
+
+const toggleElements = rich.surface.querySelectorAll('[data-type="toggle"] details');
+check('toggles render as details elements', toggleElements.length === 3, String(toggleElements.length));
+check(
+  'a nested toggle sits inside its parent body',
+  Boolean(toggleElements[0]?.querySelector('.lm-children [data-type="toggle"] .lm-children [data-type="toggle"]')),
+  'three levels',
+);
+check(
+  'the summary text is the toggle title',
+  toggleElements[0]?.querySelector('summary')?.textContent === 'Level one',
+  toggleElements[0]?.querySelector('summary')?.textContent,
+);
+check('a callout renders with its kind', Boolean(rich.surface.querySelector('[data-type="callout"][data-kind="warning"]')));
+check('the table of contents lists the headings', rich.surface.querySelectorAll('.lm-toc li').length >= 1);
+check('math renders in its own block', rich.surface.querySelector('[data-type="math"]')?.textContent.includes('e = mc^2'));
+check('a footnote renders with its label', rich.surface.querySelector('.lm-footnote-label')?.textContent === '[^1]');
+check('a bookmark renders as a link card', Boolean(rich.surface.querySelector('.lm-bookmark .lm-bookmark-host')));
+check(
+  'an image caption comes from the title',
+  rich.surface.querySelector('[data-type="image"] .lm-caption')?.textContent === 'The route we took',
+);
+check(
+  'code is highlighted without changing its text',
+  rich.surface.querySelector('[data-type="code"] .tok-keyword')?.textContent === 'const' &&
+    rich.surface.querySelector('[data-type="code"]').textContent.includes('const x = 1;'),
+  rich.surface.querySelector('[data-type="code"]')?.textContent,
+);
+check(
+  'the heading has an anchor id',
+  /^h-plan/.test(rich.surface.querySelector('[data-type="heading"]')?.id || ''),
+  rich.surface.querySelector('[data-type="heading"]')?.id,
+);
+
+// A toggle remembers whether it was open.
+const firstToggle = rich.surface.querySelector('[data-type="toggle"] details');
+firstToggle.open = true;
+firstToggle.dispatchEvent(new dom.window.Event('toggle'));
+const reopened = createLiveMarkdownEditor({ initial: nestedToggles });
+check(
+  'an open toggle stays open the next time the page opens',
+  reopened.surface.querySelector('details')?.open === true,
+  String(reopened.surface.querySelector('details')?.open),
+);
+dom.window.localStorage.removeItem('fono.toggles.v1');
 
 const failed = results.filter((entry) => !entry.ok);
 console.log(`\n${results.length - failed.length}/${results.length} round-trip checks passed`);

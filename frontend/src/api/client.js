@@ -179,6 +179,7 @@ export const api = {
   integrations: () => request('/integrations'),
   integrationJobs: (params) => request('/integrations/jobs', { params }),
   integrationChoices: () => request('/integrations/choices'),
+  exportCandidates: () => request('/integrations/export/candidates'),
   testIntegration: (provider) =>
     request(`/integrations/${encodeURIComponent(provider)}/test`, { method: 'POST' }),
   integrationJob: (id) => request(`/integrations/jobs/${encodeURIComponent(id)}`),

@@ -50,7 +50,7 @@ class PagedNotionTransport(FakeNotionTransport):
                     ).encode(),
                 )
             second = self._page()
-            second["id"] = "page-2"
+            second["id"] = "9a8b7c6d-5e4f-3a2b-1c0d-9e8f7a6b5c4d"
             second["properties"] = {
                 "title": {"type": "title", "title": [{"plain_text": "Second page"}]}
             }
@@ -198,9 +198,9 @@ def test_an_already_imported_page_explains_itself_in_arabic(
 ) -> None:
     _use(monkeypatch, providers.NotionProvider("t", transport=FakeNotionTransport()))
     client: TestClient = opened["client"]
-    assert client.post("/api/integrations/notion/import", json={"page_id": "page-1"}).status_code == 200
+    assert client.post("/api/integrations/notion/import", json={"page_id": "2f1b3c4d-5e6f-7a8b-9c0d-1e2f3a4b5c6d"}).status_code == 200
 
-    again = client.post("/api/integrations/notion/import", json={"page_id": "page-1"})
+    again = client.post("/api/integrations/notion/import", json={"page_id": "2f1b3c4d-5e6f-7a8b-9c0d-1e2f3a4b5c6d"})
     assert again.status_code == 409
     assert again.json()["error"]["details"]["hint_ar"]
 
@@ -237,7 +237,7 @@ def test_an_import_lands_in_the_folder_the_user_picks(opened: dict, monkeypatch)
 
     response = client.post(
         "/api/integrations/notion/import",
-        json={"page_id": "page-1", "folder_id": projects["id"]},
+        json={"page_id": "2f1b3c4d-5e6f-7a8b-9c0d-1e2f3a4b5c6d", "folder_id": projects["id"]},
     )
     assert response.status_code == 200, response.text
     assert response.json()["item"]["rel_path"].startswith("Projects/")
@@ -246,9 +246,9 @@ def test_an_import_lands_in_the_folder_the_user_picks(opened: dict, monkeypatch)
 def test_the_last_choice_is_remembered(opened: dict, monkeypatch) -> None:
     _use(monkeypatch, providers.NotionProvider("t", transport=FakeNotionTransport()))
     client: TestClient = opened["client"]
-    client.post("/api/integrations/notion/import", json={"page_id": "page-1"})
+    client.post("/api/integrations/notion/import", json={"page_id": "2f1b3c4d-5e6f-7a8b-9c0d-1e2f3a4b5c6d"})
     choices = client.get("/api/integrations/choices").json()
-    assert choices["notion"]["last_page_id"] == "page-1"
+    assert choices["notion"]["last_page_id"] == "2f1b3c4d-5e6f-7a8b-9c0d-1e2f3a4b5c6d"
 
 
 def test_the_last_sheet_choice_is_remembered(opened: dict, monkeypatch) -> None:

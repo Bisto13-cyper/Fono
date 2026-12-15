@@ -273,13 +273,11 @@ class VaultRoot:
         if not (parent_abs / name).exists():
             return name
         stem, suffix = split_name(name)
-        index = 1
+        # "Page 2", then "Page 3", the way a person numbers things. A hash or a
+        # timestamp in a visible name makes a whole folder look like junk.
+        index = 2
         while True:
-            candidate = (
-                f"{stem} ({marker}){suffix}"
-                if index == 1
-                else f"{stem} ({marker} {index}){suffix}"
-            )
+            candidate = f"{stem} {index}{suffix}"
             if not (parent_abs / candidate).exists():
                 return candidate
             index += 1

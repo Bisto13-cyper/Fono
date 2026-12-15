@@ -229,3 +229,76 @@ export function folderPickerDialog({
   render();
   return mount(dialog).then((result) => result || null);
 }
+
+/**
+ * Choose one file from a list the caller already loaded.
+ *
+ * Export used to ask for a "local CSV item id", which nobody knows. The picker
+ * shows the page names and where they live, and returns the id of the one the
+ * user clicked.
+ */
+export function filePickerDialog({ title, message, files, confirmLabel = 'Choose this file' }) {
+  const dialog = buildDialog(`
+    <div class="dialog-body">
+      <h2 class="dialog-title"></h2>
+      <p class="dialog-text"></p>
+      <div class="file-picker" data-role="files"></div>
+      <p class="dialog-error" hidden data-role="error"></p>
+    </div>
+    <div class="dialog-actions">
+      <button class="btn" type="button" data-action="cancel">Cancel</button>
+      <button class="btn btn-primary" type="button" data-action="ok" disabled></button>
+    </div>
+  `);
+
+  dialog.querySelector('.dialog-title').textContent = title;
+  dialog.querySelector('.dialog-text').textContent = message || '';
+  const ok = dialog.querySelector('[data-action="ok"]');
+  ok.textContent = confirmLabel;
+  const listBox = dialog.querySelector('[data-role="files"]');
+  let chosen = null;
+
+  if (!files.length) {
+    const empty = document.createElement('p');
+    empty.className = 'tree-empty';
+    empty.textContent = 'No file here can be exported yet.';
+    listBox.append(empty);
+  }
+
+  for (const file of files) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'file-pick';
+    button.dataset.id = file.id;
+    const name = document.createElement('span');
+    name.className = 'file-pick-name';
+    name.textContent = file.name;
+    const path = document.createElement('span');
+    path.className = 'file-pick-path';
+    path.textContent = file.rel_path;
+    button.append(name, path);
+    button.addEventListener('click', () => {
+      chosen = file;
+      listBox.querySelectorAll('.file-pick').forEach((other) => {
+        other.classList.toggle('is-chosen', other === button);
+      });
+      ok.disabled = false;
+    });
+    listBox.append(button);
+  }
+
+  return new Promise((resolve) => {
+    dialog.addEventListener('click', (event) => {
+      const action = event.target.closest('[data-action]');
+      if (!action) return;
+      if (action.dataset.action === 'cancel') {
+        dialog.close();
+        resolve(null);
+      } else if (action.dataset.action === 'ok' && chosen) {
+        dialog.close();
+        resolve(chosen);
+      }
+    });
+    dialog.addEventListener('close', () => resolve(chosen));
+  });
+}

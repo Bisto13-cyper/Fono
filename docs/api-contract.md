@@ -842,3 +842,41 @@ prompt; the user can always type a different id.
 
 Every provider error also carries `details.hint_ar`: one plain Arabic sentence
 saying what to do next.
+
+### The page id
+
+`POST /api/integrations/notion/import` accepts a page link or a page id. The
+server extracts the id, so all of these are the same page:
+
+```
+2f1b3c4d5e6f7a8b9c0d1e2f3a4b5c6d
+2f1b3c4d-5e6f-7a8b-9c0d-1e2f3a4b5c6d
+https://app.notion.com/p/Trip-plan-2f1b3c4d5e6f7a8b9c0d1e2f3a4b5c6d
+https://app.notion.com/p/%D8%AE%D8%B7%D8%A9-...-2f1b3c4d5e6f7a8b9c0d1e2f3a4b5c6d?pvs=4
+https://www.notion.so/workspace/Trip-plan-2f1b3c4d5e6f7a8b9c0d1e2f3a4b5c6d#block-1
+```
+
+Text with no id in it is refused before any request is made:
+
+```json
+{ "error": { "code": "invalid_page_id",
+  "message": "That is not a Notion page id or link. Paste the page link from Notion, or the 32 characters from it.",
+  "details": { "input": "https://app.notion.com/p/the-trip-page",
+               "expected": "a Notion link or a 32-character page id",
+               "hint_ar": "مفيش id للصفحة في الكلام اللي اتلصق. الصق لينك الصفحة من Notion." } } }
+```
+
+A database id is named as one:
+
+```json
+{ "error": { "code": "not_a_page",
+  "message": "That id is a Notion database, not a page. Open a page inside it and copy that page's link instead.",
+  "details": { "object_kind": "database", "notion_status": 400,
+               "notion_code": "validation_error",
+               "notion_message": "path.id should be a valid uuid.",
+               "request": "GET /pages/2f1b3c4d-..." } } }
+```
+
+Every Notion failure carries `notion_status`, `notion_code`, `notion_message`
+and `request`, in the API error and in the job row and job log.
+

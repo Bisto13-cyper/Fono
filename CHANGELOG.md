@@ -4,6 +4,133 @@ All notable changes to Fono are recorded here. This project follows
 [Semantic Versioning](https://semver.org/) loosely: the version moves when a
 phase lands, not on every commit.
 
+## [0.7.1] - 2026-12-15
+
+The cleanup release: nothing of the user's was touched, but our own test runs
+left pages behind in the demo Vault, and the screenshots made it look like his.
+No schema change.
+
+### Fixed
+
+- A name collision now produces `Page 2`, then `Page 3`, for files, folders and
+  imported pages. It used to produce `Page (copy)` and, in our test drivers, a
+  random eight-character suffix, which is what made a folder look like junk.
+- Our browser drivers rebuild the demo Vault from `build-vault3.py` before every
+  run, use plain page names, and refuse to run against any path outside `/tmp`.
+- `backend/app/tests/conftest.py` gained a guard: it wraps the one function that
+  opens a Vault and raises `RealVaultRefused` if the path is outside the system
+  temporary directory, so a test that pointed at a real Vault fails before
+  writing anything. `FONO_TEST_REAL_VAULT` in the environment fails the run too.
+
+### Removed
+
+- Ten pages from the demo Vault (`/tmp/domtest/vault3`) that our own tests had
+  created: the `Everything page`, `Live test`, `Raw test`, `Toolbar test` and
+  `Rich page` files, with and without a suffix. The folder was archived first.
+  The full list is in `docs/CLEANUP.md`. The user's own Vault was never opened by
+  any test or script, and the package contains no Vault.
+
+## [0.7.0] - 2026-12-15
+
+Five changes he asked for: clearer export, colours from his logo, the logo and
+a lit wordmark, no Arabic README in the package, and much richer Markdown for
+the Notion pages he imports. No schema change.
+
+### Added - Markdown that matches his pages
+
+- Toggles: `<details>`/`<summary>` blocks render as real, clickable toggles,
+  **nested to any depth** (three levels are tested), each body holding full
+  blocks of its own. A toggle remembers whether it was open, per page, in
+  `localStorage`.
+- Callouts: `> [!note] Title` and the warning/caution/danger/error kinds, with
+  their own colours.
+- A table of contents block: `[toc]`, filled from the headings on the page.
+- Math: `$$ … $$` blocks, shown in a math face. Inline `$x$` stays literal.
+- Footnotes: `[^1]: text` definitions render as asides with their label.
+- Bookmarks: a line that is only a link renders as a link card with its host.
+- Images with captions: `![alt](src "caption")` shows the caption under the
+  image, and the caption is written back in the title position.
+- Code blocks with a language are syntax highlighted (js, ts, py, json, sql,
+  css, sh, html, md) with four tones from the palette. The highlighting is
+  decoration: the text the editor reads back is exactly what was typed.
+- Headings carry anchor ids, and tables keep their column alignment
+  (`:---`, `:---:`, `---:`) through a save.
+- Round-trip suite is now 75 checks, including three levels of nested toggles
+  and every construct above.
+
+### Added - export
+
+- An Export panel on the Integrations screen with one row per destination:
+  Markdown file, Google Sheets, Notion page. Each row states in plain words what
+  goes in and what stays out before anything runs, and the result line names the
+  saved path, its size and its line count.
+- `GET /api/integrations/export/candidates`: the files that can leave the Vault,
+  with the formats each one supports, so the screen offers a picker instead of
+  asking for an internal id.
+- A file picker dialog for export: names and paths, one click, no ids typed.
+
+### Changed - brand
+
+- The palette is built from his logo: the deep indigo of the artwork and the
+  bright indigo of its edges, pulled darker. `frontend/assets/css/base.css` is
+  the only place that owns the tokens, in both the light and dark schemes.
+  Contrast is checked on every surface (text 17.2:1 and 16.6:1, muted 6.9:1 and
+  8.5:1, accent 12.1:1 and 5.4:1).
+- His artwork is the header mark (`assets/icons/logo.png`, cropped tight with
+  the black background removed) and the favicon (`assets/icons/favicon.svg`,
+  built from the same crop).
+- The wordmark is a blue gradient with one bright pass and a soft glow, larger
+  and brighter than anything else on the bar.
+
+### Removed
+
+- `README.md` (the Arabic one) is no longer in the package. The English
+  `README.en.md` is the only readme shipped.
+
+## [0.6.1] - 2026-12-15
+
+Fixes the Notion import failing with `Notion returned 400: Invalid request URL`.
+No schema change.
+
+### Fixed
+
+- **The cause.** The import sent whatever was typed straight into the request
+  path. A pasted page link became `/v1/pages/https%3A%2F%2Fapp.notion.com%2F...`
+  and Notion rejected it with 400 `invalid_request_url` before reading the page.
+  `backend/app/services/notion_ids.py` now extracts the 32-character id from
+  every shape a Notion link comes in (`app.notion.com/p/<slug>-<id>`,
+  `notion.so/<workspace>/<slug>-<id>`, a bare id with or without dashes, a
+  trailing `?pvs=` or `#block`), and the provider normalizes every id before it
+  builds a path, so no caller can reintroduce the bug.
+- A link with no id in it is refused with 400 `invalid_page_id`, which names the
+  input and the expected form, instead of a request that fails at Notion.
+- A database or data-source id used as a page id now says so
+  (`400 not_a_page`) instead of a bare 400; the id is checked against
+  `/databases/{id}` and `/data_sources/{id}` before giving up.
+- `Notion-Version` is now `2026-12-01`, the version Notion documents today, and
+  a `missing_version` or `invalid_beta` answer is reported as `notion_version`
+  rather than as a generic provider error.
+- Every Notion failure now carries `notion_status`, `notion_code`,
+  `notion_message` and the failing `request` through to the job row and the job
+  log, and the toast shows the bad input, the expected form, Notion's own words
+  and the Arabic next step. The body is never swallowed.
+- A page whose blocks are not shared (403 `restricted_resource`) no longer fails
+  the import: the page is imported with its title and link, the job is marked
+  with the reason, and the log says which request was refused.
+- Block children are read to the end: `next_cursor` is followed up to 200 pages,
+  so a page with more than 100 blocks imports whole.
+
+### Added
+
+- The test-connection button is a diagnostic: it reports `pages_visible`, the
+  first page's `first_page_id` and `first_page_title`, and warns with an Arabic
+  hint when the token works but nothing is shared with the integration.
+- `backend/app/tests/test_notion_400.py`: 29 tests replaying the documented
+  error bodies (validation_error, invalid_request_url, missing_version,
+  object_not_found, restricted_resource, unauthorized) at the exact requests the
+  import makes, plus one test per link shape, including an Arabic slug and a
+  query string.
+
 ## [0.6.0] - 2026-12-15
 
 Phase 6: the integrations polish pass and a Notion-style live Markdown editor.

@@ -378,3 +378,59 @@ The content renderer skips a re-render when its cache key is unchanged. The key
 now includes each provider's state, testing flag and test result, and the
 progress counters. Without that, pressing "Test connection" updated the store
 and left the old card on screen.
+
+## A Notion id is extracted once, and normalized in the provider
+
+The import takes a page link or an id, and `services/notion_ids.py` turns either
+into the dashed 32-character uuid. The provider then normalizes again inside
+every path it builds. Two layers is deliberate: the first gives a clear message
+about what was pasted, the second makes it impossible for a new caller to
+interpolate a URL into an endpoint path. That bug shipped once as
+`400 Invalid request URL`, and it failed before Notion read anything, so no
+amount of token or sharing advice could have fixed it.
+
+`app.notion.com/p/<slug>-<id>` is a first-class shape, next to `notion.so`, the
+bare id and the dashed uuid. A trailing `?pvs=`, `?v=` or `#block-…` is ignored,
+and a database view id in the query string never wins over the id in the path.
+
+## A page whose blocks are blocked is still worth importing
+
+When `GET /blocks/{id}/children` answers 400, 403 or 404, the page itself was
+readable, so the import writes the title and the link, marks the job with the
+reason, and logs the refused request. Losing the whole import because the body
+is not shared would be worse than an empty page that says what happened.
+
+## Every provider error keeps the provider's own words
+
+`ProviderError.details` carries `notion_status`, `notion_code`,
+`notion_message` and the `request` that failed, and the job row, the job log and
+the toast all show them next to the Arabic next step. A message like
+"Notion returned 400" tells the user nothing and told us nothing either; the
+body is what named the bad field.
+
+## A toggle is a `<details>` block, and its body is blocks
+
+Notion's own export writes toggles as `<details><summary>…</summary>`, so that is
+what Fono reads and writes. The body is parsed as blocks recursively, which is
+what makes a toggle inside a toggle work: the reader counts `<details>` depth to
+find the matching close, keeps the inner lines verbatim, and parses them again.
+Nothing is flattened, so three levels survive a save unchanged.
+
+Whether a toggle is open is a view state, not file state: it lives in
+`localStorage` keyed by the summary text, and the Markdown never changes.
+
+## One palette, owned in one file
+
+`base.css` holds every colour token for both schemes, and nothing else defines a
+colour. The values come from the logo's own indigo, darkened so a whole screen of
+it reads as a tool. Contrast was computed for each pair before shipping: text on
+background 17.2:1 (light) and 16.6:1 (dark), muted text 6.9:1 and 8.5:1, accent
+on surface 12.1:1 and 5.4:1.
+
+## Export says what it will do before it does it
+
+Each export row names the destination, what goes in, what stays out, and the
+result line names the saved path and size. The file is chosen from a picker fed
+by the Vault, because asking for a "local CSV item id" asked the user to know an
+internal identifier.
+

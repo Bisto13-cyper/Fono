@@ -16,7 +16,7 @@ import { renderTrash } from './pages/trash-view.js';
 import { renderVaultSetup } from './pages/vault-setup.js';
 import { renderBreadcrumbs } from './components/breadcrumbs.js';
 import { renderEmpty, renderError, renderSkeleton } from './components/states.js';
-import { promptDialog, confirmDialog, folderPickerDialog } from './components/dialogs.js';
+import { promptDialog, confirmDialog, folderPickerDialog, filePickerDialog } from './components/dialogs.js';
 import { toast, toastError } from './components/toast.js';
 import { setupShell } from './layouts/shell.js';
 import { EditorPanel } from './pages/editor-panel.js';
@@ -375,10 +375,11 @@ async function openIntegrations() {
 
 async function loadIntegrations() {
   try {
-    const [status, jobs, choices] = await Promise.all([
+    const [status, jobs, choices, candidates] = await Promise.all([
       api.integrations(),
       api.integrationJobs({ limit: 10 }),
       api.integrationChoices().catch(() => ({ notion: {}, google_sheets: {} })),
+      api.exportCandidates().catch(() => ({ files: [] })),
     ]);
     // Keep the per-provider test result and testing flag across a reload.
     const previous = state.integrations.status ? state.integrations.status.providers : [];
@@ -395,6 +396,7 @@ async function loadIntegrations() {
         status: { ...status, providers, progress: state.integrations.status?.progress || null },
         jobs: jobs.jobs,
         choices,
+        exportFiles: candidates.files || [],
         error: null,
       },
     });
@@ -414,6 +416,88 @@ function setProviderTestResult(provider, patch) {
       status: { ...state.integrations.status, providers },
     },
   });
+}
+
+
+/** The files that can leave the Vault, filtered to one destination. */
+function exportFilesFor(format) {
+  const files = state.integrations.exportFiles || [];
+  return files.filter((file) => (file.formats || []).includes(format));
+}
+
+function humanSize(bytes) {
+  if (!bytes && bytes !== 0) return '';
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+async function pickExportFile(format, title) {
+  const files = exportFilesFor(format);
+  if (!files.length) {
+    toast(`Nothing in this Vault can be exported as ${format.replace('_', ' ')} yet.`, 'warn');
+    return null;
+  }
+  return filePickerDialog({
+    title,
+    message: 'The file you pick is only read. Nothing in the Vault changes.',
+    files,
+  });
+}
+
+/** Copy a page as Markdown into a folder the user picks. */
+async function handleExportMarkdown() {
+  const file = await pickExportFile('markdown', 'Export a page as Markdown');
+  if (!file) return '';
+  const folderId = await pickImportFolder();
+  const body = await api.getContent(file.id);
+  const result = await withBusy(async () => {
+    const created = await api.createFile({
+      folder_id: folderId || undefined,
+      name: file.name,
+      content: body.content,
+    });
+    return created;
+  });
+  if (!result) return '';
+  await actions.loadFiles({ folderId: state.folderId, page: 1 });
+  return `Saved ${result.rel_path} · ${humanSize(result.size_bytes)} · ${body.content.split('\n').length} lines. The original page is untouched.`;
+}
+
+/** Send a table to Google Sheets, with the same picker and a plain result. */
+async function handleExportSheetsFromPanel() {
+  const file = await pickExportFile('google_sheets', 'Export a table to Google Sheets');
+  if (!file) return '';
+  const request = await askCsvExport({
+    lastSpreadsheetId: (state.integrations.choices?.google_sheets || {}).last_spreadsheet_id || '',
+    lastSheet: (state.integrations.choices?.google_sheets || {}).last_sheet || '',
+    itemId: file.id,
+  });
+  if (!request) return '';
+  const result = await withBusy(async () => api.sheetsExport(request));
+  if (!result) return '';
+  await loadIntegrations();
+  return `${result.mode === 'replace' ? 'Replaced' : 'Appended to'} ${file.name}: ${result.rows} row(s). The other tabs were not touched.`;
+}
+
+/** Send a page to Notion, from the same panel. */
+async function handleExportNotionFromPanel() {
+  const file = await pickExportFile('notion', 'Export a page to Notion');
+  if (!file) return '';
+  const parent = await promptDialog({
+    title: 'Parent Notion page',
+    label: 'Parent page link or id',
+    value: (state.integrations.choices?.notion || {}).last_parent_page_id || '',
+    hint: 'Paste the parent page link. Fono extracts the id for you.',
+    confirmLabel: 'Create the page',
+  });
+  if (!parent) return '';
+  const result = await withBusy(async () =>
+    api.notionExport({ item_id: file.id, parent_page_id: parent.trim() }),
+  );
+  if (!result) return '';
+  await loadIntegrations();
+  return `Created "${result.title || file.name}" in Notion: ${result.url}`;
 }
 
 async function handleTestConnection(provider) {
@@ -1090,6 +1174,10 @@ function renderContent() {
         importSheet: handleSheetImport,
         exportCsv: handleCsvExport,
         testConnection: handleTestConnection,
+        exportFiles: state.integrations.exportFiles || [],
+        exportMarkdown: handleExportMarkdown,
+        exportSheets: handleExportSheetsFromPanel,
+        exportNotion: handleExportNotionFromPanel,
       },
     });
     return;

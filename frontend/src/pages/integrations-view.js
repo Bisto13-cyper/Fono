@@ -162,6 +162,118 @@ function providerCard(provider, handlers) {
   return card;
 }
 
+/**
+ * The export panel: one row per destination, each saying in plain words what
+ * goes into the file and what stays behind, then a picker and a result line.
+ */
+function exportRow({ title, format, includes, leavesOut, hint, onPick }) {
+  const row = document.createElement('div');
+  row.className = 'export-row';
+  row.dataset.format = format;
+
+  const head = document.createElement('div');
+  head.className = 'export-head';
+  const name = document.createElement('h4');
+  name.textContent = title;
+  const badge = document.createElement('span');
+  badge.className = 'export-badge';
+  badge.textContent = format === 'google_sheets' ? 'Google Sheets' : format === 'notion' ? 'Notion' : 'This machine';
+  head.append(name, badge);
+
+  const list = document.createElement('dl');
+  list.className = 'export-facts';
+  const fact = (label, text, className) => {
+    const dt = document.createElement('dt');
+    dt.textContent = label;
+    const dd = document.createElement('dd');
+    dd.className = className;
+    dd.textContent = text;
+    list.append(dt, dd);
+  };
+  fact('Goes in', includes, 'export-in');
+  fact('Stays out', leavesOut, 'export-out');
+  if (hint) fact('Note', hint, 'export-note');
+
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'btn btn-primary export-run';
+  button.textContent = `Export with ${title.toLowerCase()}`;
+  button.addEventListener('click', () => onPick(row));
+
+  const result = document.createElement('p');
+  result.className = 'export-result';
+  result.hidden = true;
+
+  row.append(head, list, button, result);
+  return row;
+}
+
+export function renderExportPanel(container, { files, busy, handlers }) {
+  const section = document.createElement('section');
+  section.className = 'export-panel';
+
+  const title = document.createElement('h3');
+  title.className = 'section-title';
+  title.textContent = 'Export';
+
+  const intro = document.createElement('p');
+  intro.className = 'export-intro';
+  intro.textContent =
+    files.length
+      ? `${files.length} file(s) in this Vault can be exported. Pick a destination, then a file: you see exactly what goes in before anything is written.`
+      : 'Nothing to export yet: a page needs to be .md, .csv or .html.';
+
+  section.append(title, intro);
+
+  const rows = [
+    {
+      title: 'Markdown file',
+      format: 'markdown',
+      includes: 'The page text, its links, tables, toggles and images as Markdown, plus a small frontmatter block with the page id.',
+      leavesOut: 'Other pages, the index, your tags outside the frontmatter, and anything in Trash.',
+      hint: 'A copy lands in the folder you choose; the original page is not moved.',
+      run: handlers.exportMarkdown,
+    },
+    {
+      title: 'Google Sheets',
+      format: 'google_sheets',
+      includes: 'The rows of a .csv file, header included, into the sheet and tab you name.',
+      leavesOut: 'Formatting, formulas and other tabs of that spreadsheet are untouched.',
+      hint: 'Append adds rows; replace clears the sheet first and keeps the old values in the job record.',
+      run: handlers.exportSheets,
+    },
+    {
+      title: 'Notion page',
+      format: 'notion',
+      includes: 'A new Notion page under the parent you name: headings, lists, quotes, code and toggles.',
+      leavesOut: 'Local images are not uploaded; they stay as local paths in the page text.',
+      run: handlers.exportNotion,
+    },
+  ];
+
+  for (const row of rows) {
+    section.append(
+      exportRow({
+        ...row,
+        onPick: async (element) => {
+          const result = element.querySelector('.export-result');
+          result.hidden = false;
+          result.textContent = 'Choosing a file…';
+          const outcome = await row.run();
+          if (!outcome) {
+            result.hidden = true;
+            return;
+          }
+          result.textContent = outcome;
+        },
+      }),
+    );
+  }
+  section.dataset.busy = busy ? 'true' : 'false';
+  container.append(section);
+  return section;
+}
+
 export function renderIntegrations(container, { status, jobs, busy, handlers }) {
   container.textContent = '';
 
@@ -181,6 +293,14 @@ export function renderIntegrations(container, { status, jobs, busy, handlers }) 
     note.textContent = 'Loading integration status…';
     container.append(note);
     return;
+  }
+
+  if (handlers.exportMarkdown) {
+    renderExportPanel(container, {
+      files: handlers.exportFiles || [],
+      busy,
+      handlers,
+    });
   }
 
   if (status.progress) {
@@ -249,7 +369,7 @@ export async function askNotionImport({ lastPageId = '' } = {}) {
     title: 'Import a Notion page',
     label: 'Notion page id or URL',
     value: lastPageId || '',
-    hint: 'Share the page with your integration in Notion first, otherwise Notion answers 404. The last page you imported is filled in for you.',
+    hint: 'Paste the page link (app.notion.com/p/... or notion.so/...) or just its 32-character id. Share the page with your integration in Notion first, otherwise Notion answers 404.',
     confirmLabel: 'Next',
   });
   if (!pageId) return null;
@@ -308,14 +428,18 @@ export async function askSheetImport({ lastSpreadsheetId = '', lastSheet = '' } 
   return { spreadsheet_id: spreadsheetId.trim(), sheet: sheet.trim(), replace: Boolean(replace) };
 }
 
-export async function askCsvExport({ lastSpreadsheetId = '', lastSheet = '' } = {}) {
-  const itemId = await promptDialog({
-    title: 'Export a CSV',
-    label: 'Local CSV item id',
-    value: '',
-    confirmLabel: 'Next',
-  });
-  if (!itemId) return null;
+export async function askCsvExport({ lastSpreadsheetId = '', lastSheet = '', itemId = '' } = {}) {
+  // When the export panel already picked the file, do not ask for its id again.
+  let chosen = itemId;
+  if (!chosen) {
+    chosen = await promptDialog({
+      title: 'Export a CSV',
+      label: 'Local CSV item id',
+      value: '',
+      confirmLabel: 'Next',
+    });
+  }
+  if (!chosen) return null;
   const spreadsheetId = await promptDialog({
     title: 'Destination spreadsheet',
     label: 'Spreadsheet id',
@@ -338,7 +462,7 @@ export async function askCsvExport({ lastSpreadsheetId = '', lastSheet = '' } = 
     cancelLabel: 'Append instead',
   });
   return {
-    item_id: itemId.trim(),
+    item_id: chosen.trim(),
     spreadsheet_id: spreadsheetId.trim(),
     sheet: sheet.trim(),
     mode: replace ? 'replace' : 'append',

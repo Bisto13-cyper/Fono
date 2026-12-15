@@ -93,7 +93,7 @@ export function inlineFromNode(node) {
   return out;
 }
 
-/** Split a document into blocks. Each block is one line-level unit. */
+/** Split a document into blocks. Toggles and callouts hold blocks of their own. */
 export function parseBlocks(text) {
   const lines = String(text ?? '').replace(/\r\n?/g, '\n').split('\n');
   const blocks = [];
@@ -115,120 +115,206 @@ export function parseBlocks(text) {
   }
 
   while (index < lines.length) {
-    const line = lines[index];
-    const trimmed = line.trim();
-
-    if (trimmed === '') {
-      // A blank line separates blocks; serialize() puts the blank lines back.
-      index += 1;
-      continue;
-    }
-
-    const fence = trimmed.match(/^(`{3,}|~{3,})\s*([\w+-]*)\s*$/);
-    if (fence) {
-      const marker = fence[1][0];
-      const language = fence[2] || '';
-      const body = [];
-      index += 1;
-      while (index < lines.length && !lines[index].trim().startsWith(marker.repeat(3))) {
-        body.push(lines[index]);
-        index += 1;
-      }
-      index += 1;
-      blocks.push({ type: 'code', language, text: body.join('\n') });
-      continue;
-    }
-
-    const heading = trimmed.match(/^(#{1,6})\s+(.*)$/);
-    if (heading) {
-      const level = heading[1].length;
-      if (level <= 3) {
-        blocks.push({ type: 'heading', level, text: heading[2] });
-      } else {
-        blocks.push({ type: 'raw', text: line });
-      }
-      index += 1;
-      continue;
-    }
-
-    if (/^\s*([-*_])\1{2,}\s*$/.test(trimmed)) {
-      blocks.push({ type: 'divider' });
-      index += 1;
-      continue;
-    }
-
-    if (/^\s{2,}\S/.test(line)) {
-      // Indented content is a nested list or a code block: keep it verbatim.
-      blocks.push({ type: 'raw', text: line });
-      index += 1;
-      continue;
-    }
-
-    const todo = trimmed.match(/^[-*]\s+\[( |x|X)\]\s+(.*)$/);
-    if (todo) {
-      blocks.push({ type: 'todo', checked: todo[1].toLowerCase() === 'x', text: todo[2] });
-      index += 1;
-      continue;
-    }
-
-    const bullet = trimmed.match(/^[-*+]\s+(.*)$/);
-    if (bullet) {
-      blocks.push({ type: 'bullet', text: bullet[1] });
-      index += 1;
-      continue;
-    }
-
-    const ordered = trimmed.match(/^(\d{1,9})[.)]\s+(.*)$/);
-    if (ordered) {
-      blocks.push({ type: 'ordered', text: ordered[2] });
-      index += 1;
-      continue;
-    }
-
-    if (/^>\s?/.test(trimmed)) {
-      blocks.push({ type: 'quote', text: trimmed.replace(/^>\s?/, '') });
-      index += 1;
-      continue;
-    }
-
-    if (/^\|.*\|\s*$/.test(trimmed)) {
-      const rows = [];
-      while (index < lines.length && /^\s*\|.*\|\s*$/.test(lines[index])) {
-        rows.push(splitRow(lines[index]));
-        index += 1;
-      }
-      if (rows.length >= 2 && rows[1].every((cell) => /^:?-{2,}:?$/.test(cell.trim()))) {
-        blocks.push({ type: 'table', header: rows[0], rows: rows.slice(2) });
-      } else {
-        blocks.push({ type: 'raw', text: rows.map((row) => `| ${row.join(' | ')} |`).join('\n') });
-      }
-      continue;
-    }
-
-    const image = trimmed.match(/^!\[([^\]]*)\]\(([^)\s]+)\)$/);
-    if (image) {
-      blocks.push({ type: 'image', alt: image[1], src: image[2] });
-      index += 1;
-      continue;
-    }
-
-    if (/^\[\^/.test(trimmed) || /^\$\$/.test(trimmed) || /^:::/.test(trimmed)) {
-      // Footnotes, math and directives are not converted: keep the text.
-      blocks.push({ type: 'raw', text: line });
-      index += 1;
-      continue;
-    }
-
-    if (/^<[a-z!/]/i.test(trimmed)) {
-      blocks.push({ type: 'raw', text: line });
-      index += 1;
-      continue;
-    }
-
-    blocks.push({ type: 'paragraph', text: line });
-    index += 1;
+    const consumed = readBlock(lines, index);
+    if (consumed.block) blocks.push(consumed.block);
+    index = consumed.next;
   }
   return blocks;
+}
+
+/**
+ * One block, starting at `index`. Returns the block and the next line to read.
+ *
+ * `<details>` is read with a depth counter, so a toggle inside a toggle keeps
+ * its own body instead of ending the outer one.
+ */
+function readBlock(lines, index) {
+  const line = lines[index];
+  const trimmed = line.trim();
+
+  if (trimmed === '') return { block: null, next: index + 1 };
+
+  if (/^<details(\s|>|$)/i.test(trimmed)) {
+    // Find the matching close, counting nested <details> so an inner toggle
+    // does not end the outer one.
+    let depth = 0;
+    let cursor = index;
+    for (; cursor < lines.length; cursor += 1) {
+      const current = lines[cursor];
+      depth += (current.match(/<details(\s|>|$)/gi) || []).length;
+      depth -= (current.match(/<\/details>/gi) || []).length;
+      if (depth <= 0) break;
+    }
+    // The inner lines stay exactly as written, so nested markup survives; only
+    // the summary line is lifted out to become the toggle's title.
+    const inner = lines.slice(index + 1, Math.min(cursor, lines.length));
+    let summary = '';
+    const bodyLines = [];
+    let summaryDone = false;
+    inner.forEach((current) => {
+      const match = current.match(/^\s*<summary>(.*?)<\/summary>\s*$/i);
+      if (match && !summaryDone) {
+        summary = match[1];
+        summaryDone = true;
+        return;
+      }
+      bodyLines.push(current);
+    });
+    return {
+      block: {
+        type: 'toggle',
+        summary: summary.trim(),
+        children: parseBlocks(bodyLines.join('\n')),
+      },
+      next: cursor + 1,
+    };
+  }
+
+  const fence = trimmed.match(/^(`{3,}|~{3,})\s*([\w+#.-]*)\s*$/);
+  if (fence) {
+    const marker = fence[1][0];
+    const language = fence[2] || '';
+    const body = [];
+    index += 1;
+    while (index < lines.length && !lines[index].trim().startsWith(marker.repeat(3))) {
+      body.push(lines[index]);
+      index += 1;
+    }
+    return { block: { type: 'code', language, text: body.join('\n') }, next: index + 1 };
+  }
+
+  if (trimmed.startsWith('$$')) {
+    const body = [];
+    let cursor = index;
+    if (trimmed !== '$$' && trimmed.endsWith('$$') && trimmed.length > 4) {
+      return { block: { type: 'math', text: trimmed.slice(2, -2).trim() }, next: index + 1 };
+    }
+    if (trimmed === '$$') {
+      cursor += 1;
+      while (cursor < lines.length && lines[cursor].trim() !== '$$') {
+        body.push(lines[cursor]);
+        cursor += 1;
+      }
+      return { block: { type: 'math', text: body.join('\n') }, next: cursor + 1 };
+    }
+    return { block: { type: 'paragraph', text: line }, next: index + 1 };
+  }
+
+  const heading = trimmed.match(/^(#{1,6})\s+(.*)$/);
+  if (heading) {
+    const level = heading[1].length;
+    if (level <= 3) {
+      return { block: { type: 'heading', level, text: heading[2] }, next: index + 1 };
+    }
+    return { block: { type: 'raw', text: line }, next: index + 1 };
+  }
+
+  if (/^\s*([-*_])\1{2,}\s*$/.test(trimmed)) {
+    return { block: { type: 'divider' }, next: index + 1 };
+  }
+
+  if (/^\[toc\]$/i.test(trimmed)) {
+    return { block: { type: 'toc' }, next: index + 1 };
+  }
+
+  if (/^\[\^[^\]]+\]:/.test(trimmed)) {
+    const label = trimmed.match(/^\[\^([^\]]+)\]:(.*)$/);
+    return {
+      block: { type: 'footnote', label: label[1], text: label[2].trim() },
+      next: index + 1,
+    };
+  }
+
+  if (/^\s{2,}\S/.test(line)) {
+    // Indented content is a nested list or a code block: keep it verbatim.
+    return { block: { type: 'raw', text: line }, next: index + 1 };
+  }
+
+  const todo = trimmed.match(/^[-*]\s+\[( |x|X)\]\s+(.*)$/);
+  if (todo) {
+    return {
+      block: { type: 'todo', checked: todo[1].toLowerCase() === 'x', text: todo[2] },
+      next: index + 1,
+    };
+  }
+
+  const bullet = trimmed.match(/^[-*+]\s+(.*)$/);
+  if (bullet) return { block: { type: 'bullet', text: bullet[1] }, next: index + 1 };
+
+  const ordered = trimmed.match(/^(\d{1,9})[.)]\s+(.*)$/);
+  if (ordered) return { block: { type: 'ordered', text: ordered[2] }, next: index + 1 };
+
+  // A callout is a blockquote whose first line names its kind: > [!note] Title.
+  const callout = trimmed.match(/^>\s*\[!(\w+)\]\s*(.*)$/);
+  if (callout) {
+    const body = [callout[2]];
+    let cursor = index + 1;
+    while (cursor < lines.length && /^>\s?/.test(lines[cursor].trim())) {
+      body.push(lines[cursor].trim().replace(/^>\s?/, ''));
+      cursor += 1;
+    }
+    return {
+      block: { type: 'callout', kind: callout[1].toLowerCase(), title: body[0], lines: body.slice(1) },
+      next: cursor,
+    };
+  }
+
+  if (/^>\s?/.test(trimmed)) {
+    return { block: { type: 'quote', text: trimmed.replace(/^>\s?/, '') }, next: index + 1 };
+  }
+
+  if (/^\|.*\|\s*$/.test(trimmed)) {
+    const rows = [];
+    let cursor = index;
+    while (cursor < lines.length && /^\s*\|.*\|\s*$/.test(lines[cursor])) {
+      rows.push(splitRow(lines[cursor]));
+      cursor += 1;
+    }
+    if (rows.length >= 2 && rows[1].every((cell) => /^:?-{2,}:?$/.test(cell.trim()))) {
+      const align = rows[1].map((cell) => {
+        const value = cell.trim();
+        if (value.startsWith(':') && value.endsWith(':')) return 'center';
+        if (value.endsWith(':')) return 'right';
+        if (value.startsWith(':')) return 'left';
+        return '';
+      });
+      return {
+        block: { type: 'table', header: rows[0], align, rows: rows.slice(2) },
+        next: cursor,
+      };
+    }
+    return {
+      block: { type: 'raw', text: rows.map((row) => `| ${row.join(' | ')} |`).join('\n') },
+      next: cursor,
+    };
+  }
+
+  const image = trimmed.match(/^!\[([^\]]*)\]\(([^)\s]+?)(?:\s+"([^"]*)")?\)$/);
+  if (image) {
+    return {
+      block: { type: 'image', alt: image[1], src: image[2], title: image[3] || '' },
+      next: index + 1,
+    };
+  }
+
+  // A line that is only a link is a bookmark, the way Notion shows it.
+  const bookmark = trimmed.match(/^\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)$/);
+  if (bookmark) {
+    return {
+      block: { type: 'bookmark', title: bookmark[1], url: bookmark[2] },
+      next: index + 1,
+    };
+  }
+
+  if (/^:::/.test(trimmed)) {
+    return { block: { type: 'raw', text: line }, next: index + 1 };
+  }
+
+  if (/^<[a-z!/]/i.test(trimmed)) {
+    return { block: { type: 'raw', text: line }, next: index + 1 };
+  }
+
+  return { block: { type: 'paragraph', text: line }, next: index + 1 };
 }
 
 function splitRow(line) {
@@ -239,59 +325,100 @@ function splitRow(line) {
 /** Blocks back to Markdown. The inverse of parseBlocks for what it understands. */
 export function serializeBlocks(blocks) {
   const out = [];
+  const push = (lines) => {
+    lines.forEach((line) => out.push(line));
+  };
+
   blocks.forEach((block, position) => {
     switch (block.type) {
       case 'frontmatter':
-        out.push(block.text);
+        push([block.text]);
         break;
       case 'heading':
-        out.push(`${'#'.repeat(block.level)} ${block.text}`);
+        push([`${'#'.repeat(block.level)} ${block.text}`]);
         break;
       case 'paragraph':
-        out.push(block.text);
+        push([block.text]);
         break;
       case 'bullet':
-        out.push(`- ${block.text}`);
+        push([`- ${block.text}`]);
         break;
       case 'ordered':
-        out.push(`1. ${block.text}`);
+        push([`1. ${block.text}`]);
         break;
       case 'todo':
-        out.push(`- [${block.checked ? 'x' : ' '}] ${block.text}`);
+        push([`- [${block.checked ? 'x' : ' '}] ${block.text}`]);
         break;
       case 'quote':
-        out.push(`> ${block.text}`);
+        push([`> ${block.text}`]);
+        break;
+      case 'callout':
+        push([`> [!${block.kind}] ${block.title}`]);
+        block.lines.forEach((line) => push([line ? `> ${line}` : '>']));
         break;
       case 'code':
-        out.push('```' + (block.language || ''));
-        out.push(block.text);
-        out.push('```');
+        push(['```' + (block.language || ''), block.text, '```']);
+        break;
+      case 'math':
+        push(['$$', block.text, '$$']);
         break;
       case 'divider':
-        out.push('---');
+        push(['---']);
+        break;
+      case 'toc':
+        push(['[toc]']);
+        break;
+      case 'footnote':
+        push([`[^${block.label}]: ${block.text}`]);
+        break;
+      case 'bookmark':
+        push([`[${block.title}](${block.url})`]);
         break;
       case 'image':
-        out.push(`![${block.alt}](${block.src})`);
+        push([
+          block.title
+            ? `![${block.alt}](${block.src} "${block.title}")`
+            : `![${block.alt}](${block.src})`,
+        ]);
         break;
       case 'table': {
-        out.push(`| ${block.header.join(' | ')} |`);
-        out.push(`| ${block.header.map(() => '---').join(' | ')} |`);
-        block.rows.forEach((row) => out.push(`| ${row.join(' | ')} |`));
+        push([`| ${block.header.join(' | ')} |`]);
+        const aligns = block.header.map((_, column) => (block.align || [])[column] || '');
+        push([
+          `| ${aligns
+            .map((value) =>
+              value === 'center'
+                ? ':---:'
+                : value === 'right'
+                  ? '---:'
+                  : value === 'left'
+                    ? ':---'
+                    : '---',
+            )
+            .join(' | ')} |`,
+        ]);
+        block.rows.forEach((row) => push([`| ${row.join(' | ')} |`]));
+        break;
+      }
+      case 'toggle': {
+        push(['<details>', `<summary>${block.summary}</summary>`, '']);
+        const inner = serializeBlocks(block.children || []).replace(/\n+$/, '');
+        if (inner) inner.split('\n').forEach((line) => push([line]));
+        push(['', '</details>']);
         break;
       }
       case 'raw':
       default:
-        out.push(block.text);
+        push([block.text]);
         break;
     }
-    // A blank line separates blocks, except between consecutive list items and
-    // around a frontmatter block, which Markdown treats as one run.
+
     const next = blocks[position + 1];
     const listTypes = new Set(['bullet', 'ordered', 'todo']);
     if (!next) return;
     if (listTypes.has(block.type) && listTypes.has(next.type)) return;
+    if (block.type === 'toggle') return; // the closing tag already ends it
     if (block.type === 'frontmatter') {
-      // Frontmatter always ends with one blank line before the page text.
       out.push('');
       return;
     }
@@ -344,6 +471,108 @@ export function createLiveMarkdownEditor({
   const redoStack = [];
   let lastSnapshot = '';
   let composing = false;
+  let openToggles = null;
+
+
+
+  /** Rebuild every table of contents from the headings now on the page. */
+  function refreshTocs() {
+    const headings = Array.from(surface.querySelectorAll('[data-type="heading"]'));
+    surface.querySelectorAll('[data-type="toc"]').forEach((block) => {
+      const list = block.querySelector('.lm-toc') || block.appendChild(document.createElement('ul'));
+      list.className = 'lm-toc';
+      list.textContent = '';
+      if (!headings.length) {
+        const empty = document.createElement('li');
+        empty.className = 'lm-toc-empty';
+        empty.textContent = 'No headings yet.';
+        list.append(empty);
+        return;
+      }
+      headings.forEach((heading) => {
+        const item = document.createElement('li');
+        item.dataset.level = heading.dataset.level || '1';
+        item.textContent = heading.textContent || 'Untitled heading';
+        item.addEventListener('mousedown', (event) => {
+          event.preventDefault();
+          heading.scrollIntoView({ block: 'center', behavior: 'smooth' });
+        });
+        list.append(item);
+      });
+    });
+  }
+
+  /* ---- toggles, anchors, highlighting ------------------------------- */
+  const TOGGLE_KEY = 'fono.toggles.v1';
+
+  function loadToggles() {
+    try {
+      const raw = window.localStorage.getItem(TOGGLE_KEY);
+      return new Set(raw ? JSON.parse(raw) : []);
+    } catch {
+      return new Set();
+    }
+  }
+
+  function rememberToggles() {
+    try {
+      window.localStorage.setItem(TOGGLE_KEY, JSON.stringify([...openToggles]));
+    } catch {
+      /* a full or blocked storage just means the state is not remembered */
+    }
+  }
+
+  function toggleKey(summary) {
+    return String(summary || '').trim().slice(0, 120);
+  }
+
+  function headingAnchor(text) {
+    const slug = String(text || '')
+      .toLowerCase()
+      .replace(/[^\p{L}\p{N}\s-]/gu, '')
+      .trim()
+      .replace(/\s+/g, '-');
+    return `h-${slug || 'section'}`;
+  }
+
+  const KEYWORDS = {
+    js: 'await async break case catch class const continue default delete do else export extends finally for from function if import in instanceof let new of return static super switch this throw try typeof var void while yield',
+    ts: 'await async break case catch class const continue default delete do else export extends finally for from function if import in instanceof interface let new of return static super switch this throw try type typeof var void while',
+    py: 'and as assert async await break class continue def del elif else except False finally for from global if import in is lambda None nonlocal not or pass raise return True try while with yield',
+    json: 'true false null',
+    sql: 'select from where join left right inner outer group by order having limit offset insert into values update set delete create table index on as and or not null',
+    css: 'important media supports keyframes from to',
+    sh: 'if then else fi for do done while case esac function export local echo cd',
+  };
+
+  const HIGHLIGHT_LANGUAGES = new Set(['js', 'jsx', 'javascript', 'ts', 'tsx', 'typescript', 'py', 'python', 'json', 'sql', 'css', 'sh', 'bash', 'shell', 'html', 'xml', 'md', 'markdown']);
+
+  function highlight(code, language) {
+    const language_key = String(language || '').toLowerCase();
+    const escaped = escapeHtml(code);
+    if (!HIGHLIGHT_LANGUAGES.has(language_key)) return escaped;
+    const words = KEYWORDS[language_key === 'javascript' ? 'js' : language_key === 'typescript' ? 'ts' : language_key === 'python' ? 'py' : language_key === 'bash' || language_key === 'shell' ? 'sh' : language_key] || '';
+    const keywordSet = new Set(words.split(' ').filter(Boolean));
+    // One pass over tokens: strings, comments, numbers, words. Everything is
+    // escaped first, so the markup below cannot be injected by the code itself.
+    return escaped.replace(
+      /(&quot;[^&]*?&quot;|&#39;[^&]*?&#39;|`[^`]*`|\/\/[^\n]*|#[^\n]*|\b\d+(?:\.\d+)?\b|\b[A-Za-z_$][\w$]*\b)/g,
+      (token) => {
+        if (token.startsWith('&quot;') || token.startsWith('&#39;') || token.startsWith('`')) {
+          return `<span class="tok-string">${token}</span>`;
+        }
+        if (token.startsWith('//') || token.startsWith('#')) {
+          return `<span class="tok-comment">${token}</span>`;
+        }
+        if (/^\d/.test(token)) return `<span class="tok-number">${token}</span>`;
+        if (keywordSet.has(token)) return `<span class="tok-keyword">${token}</span>`;
+        return token;
+      },
+    );
+  }
+
+  // Loaded once the key constant above exists; a toggle's state outlives the page.
+  openToggles = loadToggles();
 
   /* ---- model <-> DOM ------------------------------------------------ */
   function blockElement(type, { level = null } = {}) {
@@ -361,6 +590,7 @@ export function createLiveMarkdownEditor({
         element.dataset.type = 'heading';
         element.dataset.level = String(block.level || 1);
         element.innerHTML = inlineToHtml(block.text || '');
+        element.id = headingAnchor(block.text || '');
         break;
       case 'todo': {
         element.dataset.type = 'todo';
@@ -375,7 +605,9 @@ export function createLiveMarkdownEditor({
       case 'code':
         element.dataset.type = 'code';
         element.dataset.language = block.language || '';
-        element.textContent = block.text || '';
+        // Highlighting is decoration: the text content is unchanged, so what
+        // the editor reads back is exactly what was typed.
+        element.innerHTML = highlight(block.text || '', block.language || '');
         break;
       case 'divider': {
         element.dataset.type = 'divider';
@@ -398,7 +630,7 @@ export function createLiveMarkdownEditor({
         image.contentEditable = 'false';
         const caption = document.createElement('span');
         caption.className = 'lm-caption';
-        caption.textContent = block.alt || '';
+        caption.textContent = block.title || block.alt || '';
         figure.append(image, caption);
         element.append(figure);
         break;
@@ -427,6 +659,109 @@ export function createLiveMarkdownEditor({
         }
         table.append(head, body);
         element.append(table);
+        break;
+      }
+      case 'toggle': {
+        element.dataset.type = 'toggle';
+        const details = document.createElement('details');
+        details.className = 'lm-toggle';
+        details.open = openToggles.has(toggleKey(block.summary));
+        const summary = document.createElement('summary');
+        summary.textContent = block.summary || 'Toggle';
+        const body = document.createElement('div');
+        body.className = 'lm-children';
+        (block.children || []).forEach((child) => body.append(renderBlock(child)));
+        if (!body.childNodes.length) body.append(renderBlock({ type: 'paragraph', text: '' }));
+        details.append(summary, body);
+        details.addEventListener('toggle', () => {
+          if (details.open) openToggles.add(toggleKey(summary.textContent));
+          else openToggles.delete(toggleKey(summary.textContent));
+          rememberToggles();
+        });
+        element.append(details);
+        break;
+      }
+      case 'callout': {
+        element.dataset.type = 'callout';
+        element.dataset.kind = block.kind || 'note';
+        const head = document.createElement('p');
+        head.className = 'lm-callout-title';
+        head.textContent = block.title || block.kind || 'Note';
+        element.append(head);
+        (block.lines || []).forEach((line) => {
+          const paragraph = document.createElement('p');
+          paragraph.className = 'lm-callout-line';
+          paragraph.innerHTML = inlineToHtml(line);
+          element.append(paragraph);
+        });
+        break;
+      }
+      case 'toc': {
+        element.dataset.type = 'toc';
+        // Filled by refreshTocs() once every block is on the page: a table of
+        // contents built while the page is still being appended only sees the
+        // headings above it.
+        const list = document.createElement('ul');
+        list.className = 'lm-toc';
+        element.append(list);
+        break;
+      }
+      case 'toc-unused': {
+        const list = document.createElement('ul');
+        list.className = 'lm-toc';
+        const headings = Array.from(surface.querySelectorAll('[data-type="heading"]'));
+        headings.forEach((heading) => {
+          const item = document.createElement('li');
+          item.dataset.level = heading.dataset.level || '1';
+          item.textContent = heading.textContent;
+          item.addEventListener('mousedown', (event) => {
+            event.preventDefault();
+            heading.scrollIntoView({ block: 'center', behavior: 'smooth' });
+          });
+          list.append(item);
+        });
+        if (!headings.length) {
+          const empty = document.createElement('li');
+          empty.className = 'lm-toc-empty';
+          empty.textContent = 'No headings yet.';
+          list.append(empty);
+        }
+        element.append(list);
+        break;
+      }
+      case 'math': {
+        element.dataset.type = 'math';
+        element.textContent = block.text || '';
+        break;
+      }
+      case 'footnote': {
+        element.dataset.type = 'footnote';
+        const label = document.createElement('span');
+        label.className = 'lm-footnote-label';
+        label.textContent = `[^${block.label}]`;
+        element.append(label, document.createTextNode(' ' + (block.text || '')));
+        break;
+      }
+      case 'bookmark': {
+        element.dataset.type = 'bookmark';
+        const link = document.createElement('a');
+        link.href = safeUrl(block.url) || '#';
+        link.target = '_blank';
+        link.rel = 'noreferrer noopener';
+        link.contentEditable = 'false';
+        link.className = 'lm-bookmark';
+        const title = document.createElement('span');
+        title.className = 'lm-bookmark-title';
+        title.textContent = block.title || block.url || '';
+        const host = document.createElement('span');
+        host.className = 'lm-bookmark-host';
+        try {
+          host.textContent = new URL(block.url).hostname;
+        } catch {
+          host.textContent = block.url || '';
+        }
+        link.append(title, host);
+        element.append(link);
         break;
       }
       case 'frontmatter':
@@ -508,6 +843,45 @@ export function createLiveMarkdownEditor({
   function blockFromElement(element) {
     const type = element.dataset.type || 'paragraph';
     if (type === 'divider') return { type: 'divider' };
+    if (type === 'toc') return { type: 'toc' };
+    if (type === 'toggle') {
+      const details = element.querySelector('details');
+      const summary = details?.querySelector('summary');
+      const body = details?.querySelector('.lm-children');
+      return {
+        type: 'toggle',
+        summary: (summary?.textContent || '').trim(),
+        children: body ? Array.from(body.children).map(blockFromElement) : [],
+      };
+    }
+    if (type === 'callout') {
+      const lines = Array.from(element.querySelectorAll('.lm-callout-line')).map((line) =>
+        inlineFromNode(line).trim(),
+      );
+      return {
+        type: 'callout',
+        kind: element.dataset.kind || 'note',
+        title: (element.querySelector('.lm-callout-title')?.textContent || '').trim(),
+        lines,
+      };
+    }
+    if (type === 'math') return { type: 'math', text: element.textContent.replace(/\u200b/g, '') };
+    if (type === 'footnote') {
+      const label = element.querySelector('.lm-footnote-label')?.textContent || '[^1]';
+      return {
+        type: 'footnote',
+        label: label.replace(/^\[\^|\]$/g, ''),
+        text: element.textContent.replace(label, '').trim(),
+      };
+    }
+    if (type === 'bookmark') {
+      const link = element.querySelector('a');
+      return {
+        type: 'bookmark',
+        title: link?.querySelector('.lm-bookmark-title')?.textContent || '',
+        url: link?.getAttribute('href') || '',
+      };
+    }
     if (type === 'table') {
       const rows = Array.from(element.querySelectorAll('tr'));
       const cells = (row) =>
@@ -524,6 +898,7 @@ export function createLiveMarkdownEditor({
         type: 'image',
         alt: image?.getAttribute('alt') || '',
         src: image?.getAttribute('data-src') || image?.getAttribute('src') || '',
+        title: element.querySelector('.lm-caption')?.textContent || '',
       };
     }
     if (type === 'code') {
@@ -574,6 +949,7 @@ export function createLiveMarkdownEditor({
 
   function emit() {
     applyDirection(currentBlock());
+    refreshTocs();
     const text = snapshot();
     if (onChange) onChange(text);
     return text;
@@ -600,6 +976,7 @@ export function createLiveMarkdownEditor({
     const blocks = parseBlocks(text);
     const visible = blocks.length ? blocks : [{ type: 'paragraph', text: '' }];
     visible.forEach((block) => surface.append(renderBlock(block)));
+    refreshTocs();
     if (!keepHistory) {
       lastSnapshot = text;
       undoStack.length = 0;
@@ -611,9 +988,14 @@ export function createLiveMarkdownEditor({
   function currentBlock() {
     const selection = window.getSelection();
     if (!selection || !selection.rangeCount) return surface.lastElementChild;
+    // Walk up to the nearest block, wherever it lives: the surface itself or
+    // the body of a toggle.
     let node = selection.anchorNode;
-    while (node && node.parentNode !== surface) node = node.parentNode;
-    return node && node.parentElement ? node : surface.lastElementChild;
+    while (node && node !== surface) {
+      if (node.nodeType === Node.ELEMENT_NODE && node.classList?.contains('lm-block')) return node;
+      node = node.parentNode;
+    }
+    return surface.lastElementChild;
   }
 
   function caretAtStart(block) {

@@ -79,3 +79,52 @@ def find(items: list, name: str) -> dict:
         if item["name"] == name:
             return item
     raise AssertionError(f"{name!r} not in {[item['name'] for item in items]}")
+
+
+# ---------------------------------------------------------------------------
+# The guard
+# ---------------------------------------------------------------------------
+# A test run must never open a real Vault. Fono's Vault lives on the user's
+# machine, and a fixture that pointed at it would leave test files there. This
+# wraps the one function that opens a Vault and fails the run, loudly and before
+# anything is written, if the path is outside the system temporary directory.
+import os as _os
+import tempfile as _tempfile
+
+from app.services import vault_service as _vault_service
+
+
+class RealVaultRefused(RuntimeError):
+    """A test tried to open a Vault that is not temporary."""
+
+
+@pytest.fixture(autouse=True)
+def only_temporary_vaults(monkeypatch):
+    temp_root = _os.path.realpath(_tempfile.gettempdir())
+    if _os.environ.get("FONO_TEST_REAL_VAULT"):
+        raise RealVaultRefused(
+            "FONO_TEST_REAL_VAULT is set. Tests must never run against a real "
+            "Vault; unset it and use a temporary directory."
+        )
+
+    original = _vault_service.VaultManager.open
+
+    def guarded(self, raw_path):
+        if raw_path:
+            try:
+                candidate = _vault_service.validate_vault_path(raw_path)
+            except Exception:
+                # An invalid path is the test's own business: let the real code
+                # produce the error the test is checking for.
+                return original(self, raw_path)
+            resolved = _os.path.realpath(str(candidate))
+            inside = resolved == temp_root or resolved.startswith(temp_root + _os.sep)
+            if not inside:
+                raise RealVaultRefused(
+                    "A test tried to open a Vault outside the temporary "
+                    f"directory: {resolved}. Point it at tmp_path instead."
+                )
+        return original(self, raw_path)
+
+    monkeypatch.setattr(_vault_service.VaultManager, "open", guarded)
+    return temp_root

@@ -50,7 +50,7 @@ def test_create_file_duplicate_is_conflict(opened: dict) -> None:
     assert response.status_code == 409
     error = response.json()["error"]
     assert error["code"] == "name_conflict"
-    assert error["details"]["suggested_name"] == "Ideas (copy).md"
+    assert error["details"]["suggested_name"] == "Ideas 2.md"
 
 
 def test_create_file_with_traversal_name_is_refused(opened: dict) -> None:
@@ -217,12 +217,12 @@ def test_copy_file_uses_copy_suffix(opened: dict) -> None:
 
     first = client.post(f"/api/items/{ideas['id']}/copy", json={})
     assert first.status_code == 201
-    assert first.json()["name"] == "Ideas (copy).md"
-    assert (root / "Notes" / "Ideas (copy).md").exists()
+    assert first.json()["name"] == "Ideas 2.md"
+    assert (root / "Notes" / "Ideas 2.md").exists()
 
     second = client.post(f"/api/items/{ideas['id']}/copy", json={})
     assert second.status_code == 201
-    assert second.json()["name"] == "Ideas (copy 2).md"
+    assert second.json()["name"] == "Ideas 3.md"
 
     names = [
         item["name"]
@@ -231,7 +231,7 @@ def test_copy_file_uses_copy_suffix(opened: dict) -> None:
         ]
     ]
     assert sorted(names) == sorted(
-        ["Ideas (copy).md", "Ideas (copy 2).md", "Ideas.md", "Programming.md"]
+        ["Ideas 2.md", "Ideas 3.md", "Ideas.md", "Programming.md"]
     )
 
 
@@ -263,9 +263,9 @@ def test_copy_folder_copies_the_whole_tree(opened: dict) -> None:
     response = client.post(f"/api/items/{alpha['id']}/copy", json={})
     assert response.status_code == 201
     copy = response.json()
-    assert copy["name"] == "Project Alpha (copy)"
-    assert (root / "Projects" / "Project Alpha (copy)" / "plan.md").exists()
-    assert (root / "Projects" / "Project Alpha (copy)" / "assets" / "logo.png").exists()
+    assert copy["name"] == "Project Alpha 2"
+    assert (root / "Projects" / "Project Alpha 2" / "plan.md").exists()
+    assert (root / "Projects" / "Project Alpha 2" / "assets" / "logo.png").exists()
 
     listing = client.get("/api/files", params={"folder_id": copy["id"]}).json()
     names = [item["name"] for item in listing["items"]]

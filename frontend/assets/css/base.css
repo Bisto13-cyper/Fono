@@ -1,51 +1,75 @@
 /* Design tokens, reset and typography. */
 
 :root {
-  --bg: #f6f7f5;
+  /* The palette comes from the logo: the deep indigo of its body and the
+     brighter indigo of its edges, pulled darker so a full page of it reads as
+     a tool rather than a poster. Every surface below is one of these or a
+     neutral between them. */
+  --brand-900: #050953;
+  --brand-800: #0a1068;
+  --brand-700: #101780;
+  --brand-600: #1a2398;
+  --brand-500: #2631b8;
+  --brand-400: #3b47d6;
+  --brand-300: #6b76ea;
+  --brand-200: #b3baff;
+  --brand-100: #d7dbff;
+
+  --bg: #f4f6fb;
   --surface: #ffffff;
-  --surface-2: #f0f2ef;
-  --border: #dfe3dd;
-  --border-strong: #c6ccc4;
-  --text: #1d211e;
-  --text-muted: #5c6660;
-  --accent: #2f6f4f;
-  --accent-strong: #245840;
-  --accent-soft: #e6f0ea;
-  --danger: #a52c2c;
+  --surface-2: #e9edf9;
+  --border: #d3daea;
+  --border-strong: #b6bfd6;
+  --text: #0d1226;
+  --text-muted: #4b5470;
+  --accent: #1a2398;
+  --accent-strong: #101780;
+  --accent-soft: #e3e7fb;
+  --danger: #a02626;
   --danger-soft: #fbeaea;
-  --warn: #8a5a12;
+  --warn: #7d5210;
   --warn-soft: #fdf3e2;
-  --focus: #1c6fb8;
+  --focus: #2631b8;
   --radius-sm: 6px;
   --radius: 10px;
   --radius-lg: 14px;
-  --shadow-1: 0 1px 2px rgba(20, 28, 24, 0.06), 0 4px 12px rgba(20, 28, 24, 0.05);
-  --shadow-2: 0 10px 30px rgba(20, 28, 24, 0.16);
+  --shadow-1: 0 1px 2px rgba(13, 18, 38, 0.07), 0 4px 14px rgba(13, 18, 38, 0.06);
+  --shadow-2: 0 10px 30px rgba(13, 18, 38, 0.18);
   --row-h: 44px;
   --font: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial,
     "Noto Sans", "Noto Sans Arabic", sans-serif;
   --mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+  /* The wordmark: a gradient across the letters plus one bright pass, so it
+     reads as lit rather than as coloured text. */
+  --wordmark-a: #7d88ff;
+  --wordmark-b: #2b36c9;
+  --wordmark-c: #8f9aff;
+  --wordmark-glow: rgba(90, 102, 224, 0.45);
 }
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --bg: #14171a;
-    --surface: #1b1f22;
-    --surface-2: #23282c;
-    --border: #2e3439;
-    --border-strong: #3d454b;
-    --text: #e8ece9;
-    --text-muted: #a2ada7;
-    --accent: #5fae86;
-    --accent-strong: #7cc39d;
-    --accent-soft: #1f3129;
-    --danger: #ef8b8b;
-    --danger-soft: #3a2222;
+    --bg: #070a16;
+    --surface: #0c1124;
+    --surface-2: #131a33;
+    --border: #1f2846;
+    --border-strong: #2d3862;
+    --text: #e8ebf7;
+    --text-muted: #a6aecb;
+    --accent: #6b76ea;
+    --accent-strong: #9aa3ff;
+    --accent-soft: #161f45;
+    --danger: #f08b8b;
+    --danger-soft: #3a1f2a;
     --warn: #e0b071;
-    --warn-soft: #352a18;
-    --focus: #7db6ea;
-    --shadow-1: 0 1px 2px rgba(0, 0, 0, 0.4);
-    --shadow-2: 0 10px 30px rgba(0, 0, 0, 0.55);
+    --warn-soft: #33281a;
+    --focus: #8b95f2;
+    --shadow-1: 0 1px 2px rgba(0, 0, 0, 0.45);
+    --shadow-2: 0 12px 34px rgba(0, 0, 0, 0.6);
+    --wordmark-a: #aeb6ff;
+    --wordmark-b: #4d5aef;
+    --wordmark-c: #e6e9ff;
+    --wordmark-glow: rgba(122, 133, 255, 0.55);
   }
 }
 

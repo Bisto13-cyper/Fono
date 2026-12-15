@@ -80,7 +80,7 @@ def test_second_upload_gets_a_unique_name(opened: dict) -> None:
         files={"file": ("diagram.png", b"two", "image/png")},
     ).json()
     assert first["markdown_path"] == "assets/diagram.png"
-    assert second["markdown_path"] == "assets/diagram (copy).png"
+    assert second["markdown_path"] == "assets/diagram 2.png"
     assert second["created_assets_folder"] is False
 
 

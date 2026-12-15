@@ -39,6 +39,7 @@ from ..db.connection import transaction
 from ..db.models import new_id, now_iso
 from . import file_service, organize_service, providers
 from . import settings_service
+from .notion_ids import NotAnId, looks_like_url, normalize_id
 from .notion_markdown import blocks_to_markdown
 from .vault_service import VaultContext
 
@@ -447,6 +448,30 @@ def csv_to_rows(text: str) -> List[List[str]]:
 # ---------------------------------------------------------------------------
 # Notion import
 # ---------------------------------------------------------------------------
+def notion_page_id(raw: str) -> str:
+    """Accept a pasted URL or a bare id, and return the id the API wants.
+
+    The import used to send whatever was typed straight into the URL, so a
+    pasted page link became ``/pages/https%3A%2F%2F...`` and Notion answered
+    400 before the page was ever looked at.
+    """
+
+    try:
+        return normalize_id(raw)
+    except NotAnId as error:
+        raise ApiError(
+            400,
+            "invalid_page_id",
+            "That is not a Notion page id or link. Paste the page link from "
+            "Notion, or the id from it.",
+            details={
+                "input": (raw or "")[:200],
+                "looks_like_url": looks_like_url(raw or ""),
+                "hint_ar": providers.HINTS_AR["invalid_page_id"],
+            },
+        ) from error
+
+
 def import_notion_page(
     ctx: VaultContext,
     page_id: str,
@@ -455,16 +480,43 @@ def import_notion_page(
     provider=None,
 ) -> Dict[str, Any]:
     notion = provider or build_provider(ctx.settings, "notion")
+    page_id = notion_page_id(page_id)
     mapping = find_mapping(ctx, "notion", page_id, "page")
     job_id = start_job(
         ctx, "notion", "import", "notion_page", external_id=page_id
     )
     backup_path = None
+    children_warning = None
     try:
-        page = notion.get_page(page_id)
+        page = getattr(notion, "resolve_page", notion.get_page)(page_id)
         log(ctx, job_id, "notion", "info", f"Fetched Notion page '{page.title}'.")
-        blocks = notion.list_blocks(page_id)
+        try:
+            blocks = notion.list_blocks(page_id)
+        except providers.ProviderError as error:
+            # A page can be shared while its children are not, and a block type
+            # can refuse a children listing. That is not a reason to lose the
+            # page: import what we have and say what was skipped.
+            if error.details.get("notion_status") not in (400, 403, 404):
+                raise
+            blocks = []
+            children_warning = error.message
+            log(
+                ctx,
+                job_id,
+                "notion",
+                "warning",
+                "The page is readable but its blocks are not: importing the title "
+                "and the link only.",
+                dict(error.details),
+            )
         conversion = blocks_to_markdown(blocks)
+        if children_warning:
+            # The body could not be read, so the page keeps its title and its
+            # link rather than becoming an empty file.
+            head = f"# {page.title}\n\n"
+            if page.url:
+                head += f"[{page.title}]({page.url})\n\n"
+            conversion["markdown"] = head + conversion["markdown"]
 
         if mapping and mapping["local_item_id"]:
             existing = ctx.conn.execute(
@@ -582,6 +634,7 @@ def import_notion_page(
             f"Imported '{page.title}' as {item['rel_path']}"
             + (f", {len(attachment_files)} attachment(s)" if attachment_files else "")
             + (f", {warnings} block(s) not converted" if warnings else "")
+            + (", body not readable so the page is a title and a link" if children_warning else "")
         )
         finish_job(
             ctx,
@@ -597,6 +650,7 @@ def import_notion_page(
                 "unsupported_blocks": conversion["unsupported"],
                 "unsupported_types": conversion["unsupported_types"],
                 "converted_blocks": len(blocks) - warnings,
+                "children_warning": children_warning,
             },
             backup_path=backup_path,
             warnings=warnings,
@@ -627,7 +681,19 @@ def import_notion_page(
             log(ctx, job_id, "notion", "error", error.message, error.details)
         raise
     except providers.ProviderError as error:
-        finish_job(ctx, job_id, "failed", summary=error.message)
+        finish_job(
+            ctx,
+            job_id,
+            "failed",
+            summary=error.message,
+            detail={
+                "external_id": page_id,
+                "notion_status": error.details.get("notion_status"),
+                "notion_code": error.details.get("notion_code"),
+                "notion_message": error.details.get("notion_message"),
+                "request": error.details.get("request"),
+            },
+        )
         log(ctx, job_id, "notion", "error", error.message, error.details)
         _record_provider_state(ctx, "notion", "invalid", error.message)
         raise _wrap(error)
@@ -680,6 +746,7 @@ def export_notion_page(
     """Export a local Markdown page as a new Notion page. Never overwrites."""
 
     notion = provider or build_provider(ctx.settings, "notion")
+    parent_page_id = notion_page_id(parent_page_id)
     item = file_service.get_item(ctx, item_id)
     if item["kind"] != "file":
         raise bad_request("not_a_file", "Only a file can be exported to Notion.")
@@ -1110,6 +1177,42 @@ def export_csv(
 # ---------------------------------------------------------------------------
 # browsing
 # ---------------------------------------------------------------------------
+def export_candidates(ctx: VaultContext) -> Dict[str, Any]:
+    """What can be exported, in words the screen can show.
+
+    Export used to start with "Local CSV item id", which asks the user to know
+    an internal id. This lists the files that have an export path, with the
+    extension and size, so the screen can offer a picker instead.
+    """
+
+    rows = ctx.conn.execute(
+        "SELECT id, name, rel_path, ext, size_bytes, modified_at FROM items "
+        "WHERE kind = 'file' AND lower(ext) IN ('.md', '.markdown', '.csv', '.html') "
+        "ORDER BY lower(name) LIMIT 500"
+    ).fetchall()
+    files = []
+    for row in rows:
+        ext = (row["ext"] or "").lower()
+        if ext in (".md", ".markdown"):
+            formats = ["markdown", "notion", "html"]
+        elif ext == ".csv":
+            formats = ["google_sheets"]
+        else:
+            formats = ["html"]
+        files.append(
+            {
+                "id": row["id"],
+                "name": row["name"],
+                "rel_path": row["rel_path"],
+                "ext": ext,
+                "size_bytes": row["size_bytes"],
+                "modified_at": row["modified_at"],
+                "formats": formats,
+            }
+        )
+    return {"files": files, "count": len(files)}
+
+
 def test_connection(ctx: VaultContext, name: str, provider=None) -> Dict[str, Any]:
     """Prove a provider works and say what it found.
 

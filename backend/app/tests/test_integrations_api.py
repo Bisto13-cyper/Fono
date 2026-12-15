@@ -47,9 +47,9 @@ class FakeNotionTransport:
             return 200, {}, b"\x89PNG\r\n\x1a\nfake"
         if url.endswith("/pages") and method == "POST":
             created = {
-                "id": "exported-page-1",
-                "url": "https://notion.so/exported-page-1",
-                "parent": {"page_id": "parent-page"},
+                "id": "exported-2f1b3c4d-5e6f-7a8b-9c0d-1e2f3a4b5c6d",
+                "url": "https://notion.so/exported-2f1b3c4d-5e6f-7a8b-9c0d-1e2f3a4b5c6d",
+                "parent": {"page_id": "11111111-2222-3333-4444-555555555555"},
                 "properties": {"title": {"type": "title", "title": [{"plain_text": "Exported"}]}},
                 "last_edited_time": "2026-12-14T10:00:00Z",
             }
@@ -59,10 +59,10 @@ class FakeNotionTransport:
 
     def _page(self):
         return {
-            "id": "page-1",
-            "url": "https://notion.so/page-1",
+            "id": "2f1b3c4d-5e6f-7a8b-9c0d-1e2f3a4b5c6d",
+            "url": "https://notion.so/2f1b3c4d-5e6f-7a8b-9c0d-1e2f3a4b5c6d",
             "last_edited_time": "2026-12-13T09:00:00Z",
-            "parent": {"page_id": "parent-page"},
+            "parent": {"page_id": "11111111-2222-3333-4444-555555555555"},
             "properties": {"title": {"type": "title", "title": [{"plain_text": "Trip plan"}]}},
         }
 
@@ -194,7 +194,7 @@ def test_an_invalid_credential_marks_the_provider(opened: dict, monkeypatch) -> 
         integration_service, "build_provider", lambda settings, name, transport=None: provider
     )
 
-    response = opened["client"].post("/api/integrations/notion/import", json={"page_id": "page-1"})
+    response = opened["client"].post("/api/integrations/notion/import", json={"page_id": "2f1b3c4d-5e6f-7a8b-9c0d-1e2f3a4b5c6d"})
 
     assert response.status_code == 401
     assert response.json()["error"]["code"] == "invalid_credentials"
@@ -209,7 +209,7 @@ def test_an_invalid_credential_marks_the_provider(opened: dict, monkeypatch) -> 
 def test_notion_import_writes_markdown_attachments_and_history(opened: dict, fake_notion) -> None:
     client: TestClient = opened["client"]
 
-    response = client.post("/api/integrations/notion/import", json={"page_id": "page-1"})
+    response = client.post("/api/integrations/notion/import", json={"page_id": "2f1b3c4d-5e6f-7a8b-9c0d-1e2f3a4b5c6d"})
     assert response.status_code == 200, response.text
     body = response.json()
 
@@ -218,7 +218,7 @@ def test_notion_import_writes_markdown_attachments_and_history(opened: dict, fak
     page = (opened["root"] / item["rel_path"]).read_text(encoding="utf-8")
     assert "# Trip plan" in page
     assert "- Pack light" in page
-    assert "notion_id: page-1" in page
+    assert "notion_id: 2f1b3c4d-5e6f-7a8b-9c0d-1e2f3a4b5c6d" in page
     assert "assets/" in page  # the image was copied in, not left remote
     assert (opened["root"] / "assets").is_dir()
 
@@ -230,11 +230,11 @@ def test_notion_import_writes_markdown_attachments_and_history(opened: dict, fak
     assert job["status"] == "partial"
     assert job["warnings"] == 2
     assert job["direction"] == "import"
-    assert job["detail"]["external_id"] == "page-1"
+    assert job["detail"]["external_id"] == "2f1b3c4d-5e6f-7a8b-9c0d-1e2f3a4b5c6d"
     assert any(entry["level"] == "warning" for entry in job["logs"])
 
     mappings = client.get("/api/integrations/mappings").json()["mappings"]
-    assert mappings[0]["external_id"] == "page-1"
+    assert mappings[0]["external_id"] == "2f1b3c4d-5e6f-7a8b-9c0d-1e2f3a4b5c6d"
     assert mappings[0]["local_item_id"] == item["id"]
 
     # The imported page is searchable straight away.
@@ -244,17 +244,17 @@ def test_notion_import_writes_markdown_attachments_and_history(opened: dict, fak
 
 def test_importing_the_same_page_again_is_refused(opened: dict, fake_notion) -> None:
     client: TestClient = opened["client"]
-    first = client.post("/api/integrations/notion/import", json={"page_id": "page-1"})
+    first = client.post("/api/integrations/notion/import", json={"page_id": "2f1b3c4d-5e6f-7a8b-9c0d-1e2f3a4b5c6d"})
     assert first.status_code == 200, first.text
 
-    second = client.post("/api/integrations/notion/import", json={"page_id": "page-1"})
+    second = client.post("/api/integrations/notion/import", json={"page_id": "2f1b3c4d-5e6f-7a8b-9c0d-1e2f3a4b5c6d"})
     assert second.status_code == 409
     assert second.json()["error"]["code"] == "already_imported"
 
 
 def test_replace_import_backs_the_local_file_up(opened: dict, fake_notion) -> None:
     client: TestClient = opened["client"]
-    first = client.post("/api/integrations/notion/import", json={"page_id": "page-1"}).json()
+    first = client.post("/api/integrations/notion/import", json={"page_id": "2f1b3c4d-5e6f-7a8b-9c0d-1e2f3a4b5c6d"}).json()
     rel_path = first["item"]["rel_path"]
 
     # The user edits the local copy, then re-imports with replace.
@@ -262,7 +262,7 @@ def test_replace_import_backs_the_local_file_up(opened: dict, fake_notion) -> No
     local.write_text("# Trip plan\n\nmy own notes\n", encoding="utf-8")
 
     replaced = client.post(
-        "/api/integrations/notion/import", json={"page_id": "page-1", "replace": True}
+        "/api/integrations/notion/import", json={"page_id": "2f1b3c4d-5e6f-7a8b-9c0d-1e2f3a4b5c6d", "replace": True}
     )
     assert replaced.status_code == 200, replaced.text
     body = replaced.json()
@@ -280,16 +280,16 @@ def test_notion_export_creates_a_new_page(opened: dict, fake_notion) -> None:
 
     response = client.post(
         "/api/integrations/notion/export",
-        json={"item_id": ideas["id"], "parent_page_id": "parent-page"},
+        json={"item_id": ideas["id"], "parent_page_id": "11111111-2222-3333-4444-555555555555"},
     )
     assert response.status_code == 200, response.text
     body = response.json()
-    assert body["external_id"] == "exported-page-1"
-    assert body["url"] == "https://notion.so/exported-page-1"
+    assert body["external_id"] == "exported-2f1b3c4d-5e6f-7a8b-9c0d-1e2f3a4b5c6d"
+    assert body["url"] == "https://notion.so/exported-2f1b3c4d-5e6f-7a8b-9c0d-1e2f3a4b5c6d"
     assert body["blocks"] >= 1
 
     sent = fake_notion.created[0]
-    assert sent["parent"] == {"page_id": "parent-page"}
+    assert sent["parent"] == {"page_id": "11111111-2222-3333-4444-555555555555"}
     assert sent["children"][0]["type"] == "heading_1"
 
     job = client.get(f"/api/integrations/jobs/{body['job_id']}").json()
@@ -304,7 +304,7 @@ def test_export_refuses_a_non_markdown_file(opened: dict, fake_notion) -> None:
 
     response = client.post(
         "/api/integrations/notion/export",
-        json={"item_id": csv_item["id"], "parent_page_id": "parent-page"},
+        json={"item_id": csv_item["id"], "parent_page_id": "11111111-2222-3333-4444-555555555555"},
     )
     assert response.status_code == 400
     assert response.json()["error"]["code"] == "not_markdown"
@@ -415,7 +415,7 @@ def test_csv_round_trip_keeps_quotes_and_newlines() -> None:
 
 def test_job_history_and_logs_are_listed(opened: dict, fake_notion) -> None:
     client: TestClient = opened["client"]
-    client.post("/api/integrations/notion/import", json={"page_id": "page-1"})
+    client.post("/api/integrations/notion/import", json={"page_id": "2f1b3c4d-5e6f-7a8b-9c0d-1e2f3a4b5c6d"})
 
     jobs = client.get("/api/integrations/jobs").json()["jobs"]
     assert jobs and jobs[0]["provider"] == "notion"

@@ -1,6 +1,0 @@
-# Fono runtime dependencies (Phase 1).
-# Tested with Python 3.10, 3.11 and 3.12 on Windows, macOS and Linux.
-fastapi==0.115.6
-uvicorn[standard]==0.34.0
-pydantic==2.10.4
-python-multipart==0.0.20

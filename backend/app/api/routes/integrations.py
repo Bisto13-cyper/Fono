@@ -36,6 +36,13 @@ def test_connection(provider: str, ctx: VaultContext = Depends(get_ctx)) -> Dict
     return integration_service.test_connection(ctx, provider)
 
 
+@router.get("/export/candidates")
+def export_candidates(ctx: VaultContext = Depends(get_ctx)) -> Dict[str, Any]:
+    """Files that can be exported, for the export picker."""
+
+    return integration_service.export_candidates(ctx)
+
+
 @router.get("/choices")
 def remembered_choices(ctx: VaultContext = Depends(get_ctx)) -> Dict[str, Any]:
     """The Notion parent page and spreadsheet picked last time."""

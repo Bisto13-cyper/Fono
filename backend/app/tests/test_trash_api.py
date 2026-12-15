@@ -103,7 +103,7 @@ def test_restore_refuses_when_path_is_taken(opened: dict) -> None:
     assert response.status_code == 409
     error = response.json()["error"]
     assert error["code"] == "name_conflict"
-    assert error["details"]["suggested_name"] == "Ideas (copy).md"
+    assert error["details"]["suggested_name"] == "Ideas 2.md"
 
 
 def test_restore_unknown_entry_is_404(opened: dict) -> None:

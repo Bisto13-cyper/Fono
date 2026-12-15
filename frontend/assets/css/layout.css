@@ -21,11 +21,55 @@
 }
 
 .brand {
-  display: flex;
+  display: inline-flex;
   align-items: center;
-  gap: 8px;
-  font-weight: 650;
+  gap: 9px;
+  text-decoration: none;
+  color: inherit;
+  padding: 2px 4px;
+  border-radius: var(--radius-sm);
+}
+
+.brand:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+/* The mark is his artwork, cropped tight with the black background removed, so
+   it sits on the bar instead of inside a box. */
+.brand-mark {
+  width: 26px;
+  height: 26px;
+  display: block;
+  filter: drop-shadow(0 0 6px var(--wordmark-glow));
+}
+
+/* The wordmark: a blue gradient with one bright pass, lit rather than merely
+   coloured, and a glow that keeps it readable on the dark shell. */
+.brand-word {
+  font-size: 20px;
+  font-weight: 700;
   letter-spacing: 0.2px;
+  line-height: 1;
+  background-image: linear-gradient(
+    100deg,
+    var(--wordmark-b) 0%,
+    var(--wordmark-a) 34%,
+    var(--wordmark-c) 50%,
+    var(--wordmark-a) 66%,
+    var(--wordmark-b) 100%
+  );
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  -webkit-text-fill-color: transparent;
+  filter: drop-shadow(0 0 10px var(--wordmark-glow));
+}
+
+@media (max-width: 560px) {
+  .brand-word {
+    font-size: 18px;
+  }
 }
 
 .topbar-right {

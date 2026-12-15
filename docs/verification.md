@@ -798,3 +798,116 @@ to end (real HTTP, real 401, real error mapping, real screen), but the happy pat
 against a real Notion page or a real Google Sheet has not run. Unit tests use a
 fake transport for those.
 
+## 10. Phase 6.1 verification: the Notion 400
+
+The user reported `Notion returned 400: Invalid request URL` on every import,
+four times on 2026-12-15. The panel he photographed is the proof of the shape:
+four failed rows, all `notion · import · failed`, all with that one message.
+
+### 10.1 What the message means
+
+`invalid_request_url` is the code Notion returns when the path itself is not a
+resource. The import was sending the pasted link as the path segment, so the
+request went to `/v1/pages/https%3A%2F%2Fapp.notion.com%2Fp%2F...`. Notion
+rejected it before looking at the token, the page or its sharing, which is why
+no credential or sharing advice changed anything.
+
+### 10.2 The fix, and the evidence
+
+`backend/app/tests/test_notion_400.py`, 29 tests, all recorded bodies from
+Notion's status-code documentation replayed at the exact requests the import
+makes:
+
+| Test | What it proves |
+| --- | --- |
+| seven parametrised link shapes | `notion.so`, `app.notion.com/p/`, `/<workspace>/`, bare 32-hex, dashed, `?pvs=`, `?v=`, `#block-` all become `2f1b3c4d-5e6f-7a8b-9c0d-1e2f3a4b5c6d` |
+| the app.notion.com shapes | six more, including an Arabic slug (`%D8%AE%D8%B7%D8%A9-...`) and a query string |
+| the import sends the id not the link | no request URL contains `app.notion.com` or `%D8`, and the calls are `/pages/<id>` and `/blocks/<id>/children?page_size=100` |
+| a raw link never reaches the API | calling the provider directly with a link still produces an id path |
+| a link with no id | `400 invalid_page_id`, no request made, with `expected` and `hint_ar` |
+| validation_error | `notion_status 400`, `notion_code validation_error`, `path.id should be a valid uuid.` in `notion_message`, `request` starts `GET /pages/`, and the same three facts are in the job log |
+| missing_version | reported as `notion_version`, message names `Notion-Version` |
+| object_not_found | `not_found`, 404, "Share it with the integration first." |
+| database id | `not_a_page` with `object_kind: database` |
+| restricted children | the import succeeds, the file has the title and the link, the job records `children_warning` |
+| unauthorized | `invalid_credentials`, `notion_status 401`, Arabic hint |
+| a 500 | retried three times, then reported with `notion_status 500` |
+| the test button | `pages_visible`, `first_page_id`, `first_page_title`; zero pages gives a warning and an Arabic hint |
+
+The whole suite: `261 passed in 24.63s`.
+
+### 10.3 The same fix over the real network
+
+With a deliberately wrong token, importing a pasted
+`https://app.notion.com/p/<arabic-slug>-2f1b3c4d5e6f7a8b9c0d1e2f3a4b5c6d?pvs=4`
+made a real request to api.notion.com. Notion answered 401, and the response
+body, the job row and the job log all carried the same facts:
+
+```
+"request": "GET /pages/2f1b3c4d-5e6f-7a8b-9c0d-1e2f3a4b5c6d",
+"notion_status": 401,
+"notion_code": "unauthorized",
+"notion_message": "API token is invalid.",
+"notion_version": "2026-12-01",
+"notion_request_id": "9e618971-71bb-40a3-93ab-8ad4f9ff546c"
+```
+
+Two things are proved by that: the path Notion received was the uuid and not the
+link, and `Notion-Version: 2026-12-01` was accepted (a rejected version answers
+`missing_version` or `invalid_beta` before the token is checked).
+
+### 10.4 What is still unproven
+
+The fix is proved against recorded responses, not against his workspace: a real
+import of one of his pages has not run, because the token lives on his machine.
+The next import he tries is the confirmation, and the job row now carries
+`notion_status`, `notion_code`, `notion_message` and the failing `request` if it
+still fails.
+
+## 11. Phase 0.7 verification
+
+### 11.1 Markdown, round trip
+
+`node scripts/test_live_markdown.mjs`: **75/75**. New this phase: three levels of
+nested toggles round-trip unchanged and parse into the right tree; callouts (with
+and without a body), `[toc]`, `$$` math, footnote definitions, a bookmark, an
+image with a caption, a table with all three alignments, and code with and
+without a language all round-trip unchanged.
+
+### 11.2 The same page in the running app
+
+A fixture page using every construct was created through the API, opened in real
+Chrome, all toggles opened, and read back:
+
+```
+shape {"toggles":3,"callouts":1,"toc":7,"codeTokens":2,"math":"e = mc^2",
+       "bookmark":true,"caption":"The route we took","footnote":"[^1]"}
+round-trip identical: true
+```
+
+`round-trip identical: true` means the file on disk after open and save is byte
+for byte the fixture that was written: 900 B before and after.
+
+Screenshots: `shot7-rich-dark.png` (nested toggles open, dark), `shot7-rich-light.png`,
+`shot7-rich-mobile.png`, `shot7-header-dark.png`, `shot7-header-light.png`,
+`shot7-export.png`.
+
+### 11.3 Export
+
+The panel renders three destinations, each with "Goes in", "Stays out" and a
+note: 8 fact rows. `GET /api/integrations/export/candidates` is covered by two
+tests: it lists `.md`, `.csv` and `.html` with the formats each supports, and
+leaves `.txt` out.
+
+### 11.4 Suite
+
+`pytest`: **263 passed in 25.08s**.
+
+### 11.5 Not verified
+
+His real Notion backup zip was not available here, so the import was proved
+against the shapes Notion's export writes (`<details>`, `<summary>`, tables,
+fences) rather than against his own pages. A page whose export uses `<aside>`
+callouts still arrives as a raw block, visible and unchanged, not as a styled
+callout.
+
