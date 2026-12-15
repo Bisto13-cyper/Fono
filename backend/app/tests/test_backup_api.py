@@ -31,7 +31,7 @@ def test_backup_holds_files_and_a_consistent_database(opened: dict, tmp_path: Pa
     manifest = json.loads((destination / "manifest.json").read_text())
     assert manifest["files"] == body["manifest"]["files"]
     assert manifest["database"]["sha256"]
-    assert manifest["schema_version"] == 3
+    assert manifest["schema_version"] == 4
 
 
 def test_a_fresh_backup_validates(opened: dict, tmp_path: Path) -> None:

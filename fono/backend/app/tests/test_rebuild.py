@@ -44,7 +44,7 @@ def test_index_status_counts_everything(opened: dict) -> None:
     assert body["pages"] >= 3
     assert body["tags"] >= 0
     assert body["watcher"]["mode"] == "poll"
-    assert body["schema_version"] == 3
+    assert body["schema_version"] == 4
 
 
 def test_rebuild_after_a_wiped_index_matches_a_fresh_scan(opened: dict) -> None:

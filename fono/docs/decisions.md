@@ -337,3 +337,44 @@ is instant, stable and shows hubs by position.
 It used to focus the search box. The palette includes search as one of its
 commands and adds the actions a keyboard user wants, so the shortcut now opens the
 palette. The search box is still there for typing a query directly.
+
+## The live editor converts a block in place, never by replacing it
+
+A contenteditable block is one `<div class="lm-block" data-type="…">`. When a
+shortcut fires, the element keeps its identity and only `data-type` (and
+`data-level`) change. List markers, quote bars and heading sizes come from CSS,
+so no text node moves.
+
+Replacing the element was tried first and failed in Chrome: after the swap, the
+browser kept delivering keystrokes to the detached node. The caret looked right
+and the file never changed. Converting in place removes that whole class of bug,
+and it is why the round-trip suite checks the DOM shape as well as the text.
+
+## Arabic direction is decided per block, and never touches the file
+
+A block whose letters are mostly Arabic gets `dir="rtl"`; a block with more Latin
+letters stays left to right. The Markdown text is identical either way, so a file
+written on a phone in Cairo and opened on a laptop in Berlin is byte-identical.
+Code, tables and images never get a direction.
+
+## A construct the editor cannot represent stays visible as its Markdown
+
+Raw HTML, footnotes, math and directives are rendered as a raw block with their
+exact text, marked with a left border. The serializer writes that text back
+unchanged. Losing them would be worse than showing the source, and the user can
+still edit the text by hand.
+
+## Provider errors carry an Arabic next step
+
+Every `ProviderError` carries `details.hint_ar`, one Egyptian-Arabic sentence
+that says what to do next ("التوكن مرفوض. اعمل واحد جديد من نفس الصفحة..."). It is
+attached in one place, `_with_retries`/the error constructors, so a new error
+path cannot ship without one. The screen shows it under the failure, right to
+left, in the user's own language.
+
+## The integrations screen re-renders when a test finishes
+
+The content renderer skips a re-render when its cache key is unchanged. The key
+now includes each provider's state, testing flag and test result, and the
+progress counters. Without that, pressing "Test connection" updated the store
+and left the old card on screen.

@@ -804,3 +804,41 @@ frontend does not call them:
 | `GET /api/tags` and tag mutations | 3 |
 | `/api/pages`, links, backlinks, favorites, recent | 3 |
 | `/api/imports`, `/api/jobs/{id}`, `/api/integrations` | 4 |
+
+## 15. Integrations: test and remembered choices
+
+Both endpoints are local-only and never return a secret.
+
+`POST /api/integrations/{provider}/test`
+
+| Provider | What it does |
+| --- | --- |
+| `notion` | `GET /v1/users/me`, then a one-page search. Reports how many pages it can see and names the first few. |
+| `google_sheets` | Exchanges the refresh token for an access token, then lists one spreadsheet. Reports the first names it can see. |
+
+```json
+{ "provider": "notion", "ok": true,
+  "detail": { "pages_visible": 3, "first_pages": ["Trip plan", "Notes", "Inbox"] } }
+```
+
+A failure is the normal provider error shape with a plain next step:
+
+```json
+{ "error": { "code": "invalid_credentials",
+  "message": "Notion refused the token. Check the integration secret and that the page is shared with the integration.",
+  "details": { "hint_ar": "التوكن مرفوض. اعمل واحد جديد من نفس الصفحة وتأكد إنك ضفته صح." } } }
+```
+
+`GET /api/integrations/choices`
+
+```json
+{ "notion": { "last_page_id": "…", "last_parent_page_id": "…" },
+  "google_sheets": { "last_spreadsheet_id": "…", "last_sheet": "Sheet1" } }
+```
+
+Values are `null` until an import or export has run in this Vault. They are
+stored in the `settings` table, keyed per Vault, and are only used to prefill the
+prompt; the user can always type a different id.
+
+Every provider error also carries `details.hint_ar`: one plain Arabic sentence
+saying what to do next.

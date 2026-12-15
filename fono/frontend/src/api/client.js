@@ -178,6 +178,9 @@ export const api = {
   // -- phase 4: integrations ----------------------------------------------
   integrations: () => request('/integrations'),
   integrationJobs: (params) => request('/integrations/jobs', { params }),
+  integrationChoices: () => request('/integrations/choices'),
+  testIntegration: (provider) =>
+    request(`/integrations/${encodeURIComponent(provider)}/test`, { method: 'POST' }),
   integrationJob: (id) => request(`/integrations/jobs/${encodeURIComponent(id)}`),
   integrationLogs: (params) => request('/integrations/logs', { params }),
   notionPages: (query) => request('/integrations/notion/pages', { params: { query } }),

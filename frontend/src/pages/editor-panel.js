@@ -8,7 +8,7 @@
  */
 
 import { api } from '../api/client.js';
-import { createMarkdownEditor } from '../editors/markdown-editor.js';
+import { createLiveMarkdownEditor } from '../editors/live-markdown.js';
 import { createCsvEditor } from '../editors/csv-editor.js';
 import { createCodeEditor } from '../editors/code-editor.js';
 import { formatBytes, formatDate, fileKindLabel } from '../utils/format.js';
@@ -444,7 +444,9 @@ export class EditorPanel {
     const onChange = () => this.markDirty();
 
     if (ext === '.md' || ext === '.markdown') {
-      this.editor = createMarkdownEditor({
+      // The live editor: the page is formatted as you type, and the file stays
+      // ordinary Markdown.
+      this.editor = createLiveMarkdownEditor({
         initial: data.content,
         onChange,
         onSave: () => this.save(),
@@ -638,7 +640,10 @@ export class EditorPanel {
       if (!file) return;
       try {
         const result = await api.uploadAttachment(this.item.id, file);
-        if (this.editor && this.editor.insert) {
+        if (this.editor && this.editor.insertImage) {
+          this.editor.insertImage(result.markdown_path, file.name.replace(/\.[^.]+$/, ''));
+          this.markDirty();
+        } else if (this.editor && this.editor.insert) {
           this.editor.insert(result.markdown_snippet);
           this.markDirty();
         }

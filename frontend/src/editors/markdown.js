@@ -25,7 +25,7 @@ export function escapeHtml(text) {
 }
 
 /** Only these URL shapes are turned into links. Everything else is shown as text. */
-function safeUrl(raw) {
+export function safeUrl(raw) {
   const url = String(raw || '').trim();
   if (!url) return null;
   if (/^(https?:|mailto:)/i.test(url)) return url;

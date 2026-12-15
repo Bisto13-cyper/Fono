@@ -24,6 +24,25 @@ def list_providers(ctx: VaultContext = Depends(get_ctx)) -> Dict[str, Any]:
     return integration_service.provider_status(ctx)
 
 
+@router.post("/{provider}/test")
+def test_connection(provider: str, ctx: VaultContext = Depends(get_ctx)) -> Dict[str, Any]:
+    """Test a credential and report what it found.
+
+    This is the button to press right after creating a token: it answers with
+    something recognisable (the Notion bot's name, the first spreadsheets) or with
+    the error and what to do next.
+    """
+
+    return integration_service.test_connection(ctx, provider)
+
+
+@router.get("/choices")
+def remembered_choices(ctx: VaultContext = Depends(get_ctx)) -> Dict[str, Any]:
+    """The Notion parent page and spreadsheet picked last time."""
+
+    return integration_service.choices(ctx)
+
+
 @router.get("/mappings")
 def list_mappings(
     provider: Optional[str] = Query(None),

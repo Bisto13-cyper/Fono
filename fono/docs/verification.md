@@ -716,3 +716,85 @@ The Phase 3 and Phase 4 browser scripts were re-run against this build: 18/18 an
   between files or sessions, and it has no frozen header row on a very wide table.
 - The command palette searches pages, not file contents beyond the title and
   snippet the search index returns, and it has no recent-command memory.
+
+## 9. Phase 6 verification
+
+Every number below comes from a run on this machine, on 2026-12-15.
+
+### 9.1 The live Markdown editor, round trip
+
+`node scripts/test_live_markdown.mjs` (jsdom is a test dependency only):
+
+```
+51/51 round-trip checks passed
+```
+
+The checks cover: headings at three levels, paragraphs, bulleted and numbered
+lists, to-dos, quotes, fenced code with and without a language, tables with
+alignment, dividers, images with alt text, links, bold, italic, strikethrough and
+inline code, YAML frontmatter, blank-line handling, nested and indented content,
+and the constructs the editor does not edit (raw HTML, footnotes, math,
+directives) which keep their exact text. Five of the 51 are new this phase and
+cover Arabic: an Arabic paragraph gets `dir="rtl"`, an English paragraph and a
+mostly-English mixed line stay left to right, an Arabic heading keeps its level
+and its direction, and the Arabic file round-trips byte for byte.
+
+### 9.2 The live editor in real Chrome
+
+`node /tmp/domtest/run6b.mjs /tmp/domtest/phase6-ui.mjs`:
+
+```
+26/26 live editor checks passed
+```
+
+What the driver actually did, with the bytes that came back:
+
+| Check | Evidence |
+| --- | --- |
+| The page opens formatted, not as source | a heading block and a paragraph block exist in the surface |
+| Typing saves the Markdown we expect | typed " Edited." into a paragraph, file became `# Title\n\nBody text. Edited.` |
+| `# `, `## `, `### `, `- `, `1. `, `[] `, `> ` | each converted the block in place and saved `# item`, `## item`, `### item`, `- item`, `1. item`, `- [ ] item`, `> item` |
+| The caret stays in the converted block | after `## ` and typing, the last block is a heading at level 2 whose text is `After the shortcut` |
+| Undo across a formatting change | `Ctrl+B` produced `<strong>`, `Ctrl+Z` removed it |
+| An unsupported construct keeps its text | `<div class="note">raw html</div>` is visible, marked as raw, and still in the file after a save |
+| The toolbar works by click | pressing the bulleted-list button on `Plain line.` saved `- Plain line.` |
+| The toolbar is at the bottom | `position: sticky`, last child of the editor, and `position: fixed` with height 53px at 390x844 |
+| No console errors | zero page errors |
+
+Screenshots: `shot6-live-rich.png` (1440x900) and `shot6-live-mobile-rich.png`
+(390x844), both taken from the running app.
+
+### 9.3 The integrations screen in real Chrome
+
+`node /tmp/domtest/phase6-integrations.mjs` starts Fono with a deliberately wrong
+`FONO_NOTION_TOKEN`, so the test button makes a real request to
+`api.notion.com`:
+
+```
+16/16 integration checks passed
+```
+
+| Check | Evidence |
+| --- | --- |
+| The credential is reported as configured, from the environment | `{"configured":true,"source":"environment","fingerprint":"58ac6242"}` |
+| The secret is never returned | the token string does not appear anywhere in `GET /api/integrations` |
+| Twelve numbered steps, ten exact links | Notion: `/my-integrations`, the page URL; Google: console root, Sheets API, Drive API, consent screen, credentials, both scopes, OAuth Playground |
+| One copy button per credential name | `Copy FONO_NOTION_TOKEN`, `Copy FONO_GOOGLE_CLIENT_ID`, `Copy FONO_GOOGLE_CLIENT_SECRET`, `Copy FONO_GOOGLE_REFRESH_TOKEN` |
+| A wrong token fails plainly | `Connection failed: Notion refused the token. Check the integration secret and that the page is shared with the integration.` |
+| The Arabic next step is there and right to left | `التوكن مرفوض. اعمل واحد جديد من نفس الصفحة وتأكد إنك ضفته صح.` with `dir="rtl" lang="ar"` |
+| The card state follows the test | `Credential refused` |
+| The screen re-renders after the test | this is the bug that was fixed; before the fix the card kept showing the old state |
+| No sideways scroll at 390x844 | `scrollWidth 437 = innerWidth 437` |
+| Choices endpoint | `{"notion":{"last_page_id":null,...},"google_sheets":{"last_spreadsheet_id":null,...}}` |
+
+Screenshots: `shot6-integrations.png` (1440x900) and
+`shot6-integrations-mobile.png` (390x844).
+
+### 9.4 What this phase could not verify
+
+A successful Notion or Google connection, and a real import or export against a
+live workspace, need the user's own credentials. The code path is exercised end
+to end (real HTTP, real 401, real error mapping, real screen), but the happy path
+against a real Notion page or a real Google Sheet has not run. Unit tests use a
+fake transport for those.
+

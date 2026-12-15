@@ -160,26 +160,38 @@ SETUP_STEPS = {
     "notion": [
         "Open https://www.notion.so/my-integrations and create a new integration "
         "of type Internal.",
-        "Copy its Internal Integration Secret (it starts with 'ntn_' or 'secret_').",
-        "Open the Notion page you want to import, choose ... > Connections and add "
-        "the integration, otherwise Notion answers 404 for that page.",
+        "Copy its Internal Integration Secret. It starts with 'ntn_' or 'secret_', "
+        "and it is shown once.",
+        "Open the page you want to import in https://www.notion.so/ , choose the "
+        "three dots > Connections, and add your integration. Without that, Notion "
+        "answers 404 for the page.",
         "Put the secret in FONO_NOTION_TOKEN, or in integrations.json in the Fono "
         "data directory as {\"notion\": {\"token\": \"...\"}}.",
-        "Restart Fono, then check GET /api/integrations for status 'configured'.",
+        "Restart Fono, then press Test connection below. It should say which pages "
+        "it can see.",
     ],
     "google_sheets": [
         "Open https://console.cloud.google.com/ and create (or pick) a project.",
-        "Enable the Google Sheets API and the Google Drive API for it.",
-        "Configure the OAuth consent screen (External, Testing) and add your own "
-        "Google account as a test user.",
-        "Create OAuth client credentials of type 'Desktop app', then copy the "
-        "client id and client secret.",
-        "Get a refresh token once with the same client id and secret, for the "
-        "scopes https://www.googleapis.com/auth/spreadsheets and "
-        "https://www.googleapis.com/auth/drive.readonly.",
+        "Enable the Sheets API at "
+        "https://console.cloud.google.com/apis/library/sheets.googleapis.com and "
+        "the Drive API at "
+        "https://console.cloud.google.com/apis/library/drive.googleapis.com .",
+        "Fill the OAuth consent screen at "
+        "https://console.cloud.google.com/apis/credentials/consent : choose "
+        "External, then Testing, and add your own Google account as a test user.",
+        "Create credentials of type OAuth client ID, application type Desktop app, "
+        "at https://console.cloud.google.com/apis/credentials , then copy the "
+        "client id and the client secret.",
+        "Get a refresh token once for the scopes "
+        "https://www.googleapis.com/auth/spreadsheets and "
+        "https://www.googleapis.com/auth/drive.readonly . The OAuth Playground at "
+        "https://developers.google.com/oauthplayground does it: gear icon, tick "
+        "Use your own OAuth credentials, paste the client id and secret, then "
+        "authorise and copy the refresh token.",
         "Put the three values in FONO_GOOGLE_CLIENT_ID, "
         "FONO_GOOGLE_CLIENT_SECRET and FONO_GOOGLE_REFRESH_TOKEN, or in "
         "integrations.json under \"google\".",
-        "Restart Fono and check GET /api/integrations.",
+        "Restart Fono, then press Test connection below. It should name a "
+        "spreadsheet it can see.",
     ],
 }

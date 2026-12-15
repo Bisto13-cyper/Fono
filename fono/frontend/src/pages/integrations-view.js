@@ -46,7 +46,7 @@ function providerCard(provider, handlers) {
   }
   card.append(facts);
 
-  if (provider.last_error) {
+  if (provider.last_error && !provider.testResult) {
     const error = document.createElement('p');
     error.className = 'provider-error';
     error.textContent = `Last error: ${provider.last_error}`;
@@ -55,16 +55,73 @@ function providerCard(provider, handlers) {
 
   const steps = document.createElement('details');
   steps.className = 'provider-steps';
+  steps.open = !provider.configured;
   const summary = document.createElement('summary');
-  summary.textContent = provider.configured ? 'How this credential works' : 'How to create this credential';
+  summary.textContent = provider.configured
+    ? 'How this credential works'
+    : 'How to create this credential (step by step)';
   const list = document.createElement('ol');
+  const urlPattern = /(https?:\/\/[^\s,)]+)/g;
+  const envPattern = /\b(FONO_[A-Z_]+)\b/g;
   for (const step of provider.setup_steps || []) {
     const li = document.createElement('li');
-    li.textContent = step;
+    // Plain text first; links and environment variable names are then made
+    // usable, without ever running or copying a secret.
+    const parts = step.split(urlPattern);
+    parts.forEach((part, index) => {
+      if (index % 2 === 1) {
+        const link = document.createElement('a');
+        link.href = part;
+        link.target = '_blank';
+        link.rel = 'noreferrer noopener';
+        link.textContent = part;
+        li.append(link);
+      } else {
+        li.append(document.createTextNode(part));
+      }
+    });
+    const variables = [...new Set(step.match(envPattern) || [])];
+    // One button per name: a step that sets three values should let the user
+    // copy each of them on its own.
+    for (const variable of variables) {
+      const copy = document.createElement('button');
+      copy.type = 'button';
+      copy.className = 'btn btn-ghost step-copy';
+      copy.dataset.name = variable;
+      copy.textContent = `Copy ${variable}`;
+      copy.addEventListener('click', async () => {
+        try {
+          await navigator.clipboard.writeText(variable);
+          copy.textContent = 'Copied';
+          window.setTimeout(() => {
+            copy.textContent = `Copy ${variable}`;
+          }, 1500);
+        } catch {
+          copy.textContent = variable;
+        }
+      });
+      li.append(copy);
+    }
     list.append(li);
   }
   steps.append(summary, list);
-  card.append(steps);
+
+  if (provider.testResult) {
+    const result = document.createElement('p');
+    result.className = provider.testResult.ok ? 'provider-test-ok' : 'provider-test-fail';
+    result.textContent = provider.testResult.ok
+      ? `Connection works. ${provider.testResult.summary}`
+      : `Connection failed: ${provider.testResult.message}`;
+    card.append(result);
+    if (provider.testResult.hint) {
+      const hint = document.createElement('p');
+      hint.className = 'provider-hint-ar';
+      hint.lang = 'ar';
+      hint.dir = 'rtl';
+      hint.textContent = provider.testResult.hint;
+      card.append(hint);
+    }
+  }
 
   const actions = document.createElement('div');
   actions.className = 'provider-actions';
@@ -81,6 +138,14 @@ function providerCard(provider, handlers) {
     return element;
   };
 
+  const test = document.createElement('button');
+  test.type = 'button';
+  test.className = 'btn';
+  test.textContent = provider.testing ? 'Testing…' : 'Test connection';
+  test.disabled = !provider.configured || provider.testing;
+  test.addEventListener('click', () => handlers.testConnection(provider.provider));
+  actions.append(test);
+
   if (provider.provider === 'notion') {
     button('Browse pages', () => handlers.browseNotion(), { primary: true });
     button('Import a page', () => handlers.importNotion());
@@ -91,6 +156,9 @@ function providerCard(provider, handlers) {
     button('Export a CSV', () => handlers.exportCsv());
   }
   card.append(actions);
+  // The steps come last: the buttons that use the credential stay reachable
+  // even when the whole step list is open.
+  card.append(steps);
   return card;
 }
 
@@ -113,6 +181,19 @@ export function renderIntegrations(container, { status, jobs, busy, handlers }) 
     note.textContent = 'Loading integration status…';
     container.append(note);
     return;
+  }
+
+  if (status.progress) {
+    const progress = document.createElement('div');
+    progress.className = 'integration-progress';
+    const label = document.createElement('span');
+    const { done, total, step } = status.progress;
+    label.textContent = `${step || 'working'}${total ? ` · ${done}/${total}` : ''}`;
+    const bar = document.createElement('progress');
+    bar.max = Math.max(total || 1, 1);
+    bar.value = Math.min(done || 0, bar.max);
+    progress.append(label, bar);
+    container.append(progress);
   }
 
   const grid = document.createElement('div');
@@ -163,13 +244,13 @@ export function renderIntegrations(container, { status, jobs, busy, handlers }) 
 }
 
 /** Ask for the ids an import or export needs, then run it. */
-export async function askNotionImport() {
+export async function askNotionImport({ lastPageId = '' } = {}) {
   const pageId = await promptDialog({
     title: 'Import a Notion page',
     label: 'Notion page id or URL',
-    value: '',
-    hint: 'Share the page with your integration in Notion first, otherwise Notion answers 404.',
-    confirmLabel: 'Import',
+    value: lastPageId || '',
+    hint: 'Share the page with your integration in Notion first, otherwise Notion answers 404. The last page you imported is filled in for you.',
+    confirmLabel: 'Next',
   });
   if (!pageId) return null;
   const replace = await confirmDialog({
@@ -202,19 +283,19 @@ export async function askNotionExport() {
   return { item_id: itemId.trim(), parent_page_id: parent.trim() };
 }
 
-export async function askSheetImport() {
+export async function askSheetImport({ lastSpreadsheetId = '', lastSheet = '' } = {}) {
   const spreadsheetId = await promptDialog({
     title: 'Import a Google Sheet',
     label: 'Spreadsheet id',
-    value: '',
-    hint: 'The long id in the sheet URL between /d/ and /edit.',
+    value: lastSpreadsheetId || '',
+    hint: 'The long id in the sheet URL between /d/ and /edit. The last one you used is filled in.',
     confirmLabel: 'Next',
   });
   if (!spreadsheetId) return null;
   const sheet = await promptDialog({
     title: 'Which sheet?',
     label: 'Sheet (tab) name',
-    value: 'Sheet1',
+    value: lastSheet || 'Sheet1',
     confirmLabel: 'Next',
   });
   if (!sheet) return null;
@@ -227,7 +308,7 @@ export async function askSheetImport() {
   return { spreadsheet_id: spreadsheetId.trim(), sheet: sheet.trim(), replace: Boolean(replace) };
 }
 
-export async function askCsvExport() {
+export async function askCsvExport({ lastSpreadsheetId = '', lastSheet = '' } = {}) {
   const itemId = await promptDialog({
     title: 'Export a CSV',
     label: 'Local CSV item id',
@@ -238,14 +319,14 @@ export async function askCsvExport() {
   const spreadsheetId = await promptDialog({
     title: 'Destination spreadsheet',
     label: 'Spreadsheet id',
-    value: '',
+    value: lastSpreadsheetId || '',
     confirmLabel: 'Next',
   });
   if (!spreadsheetId) return null;
   const sheet = await promptDialog({
     title: 'Destination sheet',
     label: 'Sheet (tab) name',
-    value: 'Sheet1',
+    value: lastSheet || 'Sheet1',
     confirmLabel: 'Next',
   });
   if (!sheet) return null;

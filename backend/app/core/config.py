@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Any, Dict, Optional, Tuple
 
 APP_NAME = "Fono"
-VERSION = "0.5.0"
+VERSION = "0.6.0"
 
 DEFAULT_PAGE_SIZE = 50
 MAX_PAGE_SIZE = 500

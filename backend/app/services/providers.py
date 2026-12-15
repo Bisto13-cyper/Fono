@@ -14,6 +14,7 @@ whole import and export path with a fake provider and no network at all:
 from __future__ import annotations
 
 import json
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -27,15 +28,50 @@ SHEETS_BASE = "https://sheets.googleapis.com/v4/spreadsheets"
 DRIVE_BASE = "https://www.googleapis.com/drive/v3/files"
 
 
+#: What to do next, in Egyptian Arabic, for the failures a user can hit.
+#: The interface shows this under the English message; it never replaces it,
+#: because the logs stay in one language.
+HINTS_AR = {
+    "provider_not_configured": "المفتاح مش متسجل على الجهاز. اتبع خطوات الإعداد وابدأ من جديد.",
+    "invalid_credentials": "التوكن مرفوض. اعمل واحد جديد من نفس الصفحة وتأكد إنك ضفته صح.",
+    "not_found": "الصفحة أو الملف مش متاح للـ integration. افتحه في Notion وضيف الـ integration من Connections.",
+    "rate_limited": "الخدمة رافضة الطلبات الكتير دلوقتي. استنى شوية وجرب تاني.",
+    "network_unreachable": "مفيش اتصال بالخدمة. اتأكد من الإنترنت وجرب تاني.",
+    "permission_denied": "الحساب مش مسموح له بالحاجة دي. راجع صلاحيات الـ integration أو الـ scopes.",
+    "attachment_failed": "الصورة أو الملف مش عارف ينزل. جرّب تاني، ولو كررت هيتسجل كـ لينك.",
+    "empty_sheet": "الشيت فاضي. اختار شيت فيه بيانات.",
+    "already_imported": "الصفحة دي مستوردة قبل كده. لو عايز تحدّثها اختار الاستبدال، وفونو بياخد نسخة احتياطية.",
+    "local_file_exists": "فيه ملف بنفس الاسم. لو عايز تستبدله اختار الاستبدال، وفونو بياخد نسخة احتياطية.",
+    "replace_not_confirmed": "الاستبدال محتاج تأكيد. لو متأكد فعّل الخيار وجرب تاني.",
+    "provider_error": "الخدمة ردت بخطأ. جرّب تاني، ولو كرر راجع الإعدادات.",
+}
+
+#: Statuses worth retrying: the provider is busy, not wrong.
+RETRY_STATUSES = {429, 500, 502, 503, 504}
+MAX_ATTEMPTS = 3
+
+
 class ProviderError(Exception):
     """A failure the user can act on: a code, a message, and no secret."""
 
-    def __init__(self, code: str, message: str, *, status: int = 502, details=None):
+    def __init__(
+        self,
+        code: str,
+        message: str,
+        *,
+        status: int = 502,
+        details=None,
+        hint_ar: Optional[str] = None,
+    ):
         super().__init__(message)
         self.code = code
         self.message = message
         self.status = status
-        self.details = details or {}
+        payload = dict(details or {})
+        hint = hint_ar or HINTS_AR.get(code)
+        if hint and "hint_ar" not in payload:
+            payload["hint_ar"] = hint
+        self.details = payload
 
 
 def _urllib_transport(method, url, headers, body):
@@ -52,6 +88,35 @@ def _urllib_transport(method, url, headers, body):
             status=503,
             details={"reason": str(exc.reason)},
         ) from exc
+
+
+def _with_retries(transport, method, url, headers, payload, *, on_retry=None):
+    """Call the transport, retrying a busy provider instead of failing at once.
+
+    Retries only on 429 and 5xx: a wrong token or a missing page must not be
+    retried, because the answer will not change and the user waits for nothing.
+    """
+
+    delay = 0.5
+    last = None
+    for attempt in range(1, MAX_ATTEMPTS + 1):
+        status, response_headers, raw = transport(method, url, headers, payload)
+        if status not in RETRY_STATUSES or attempt == MAX_ATTEMPTS:
+            return status, response_headers, raw
+        last = status
+        retry_after = None
+        for key, value in (response_headers or {}).items():
+            if str(key).lower() == "retry-after":
+                try:
+                    retry_after = float(str(value))
+                except ValueError:
+                    retry_after = None
+        wait = min(retry_after if retry_after is not None else delay, 5.0)
+        if on_retry:
+            on_retry(attempt, status, wait)
+        time.sleep(wait)
+        delay *= 2
+    return 200, {}, b"{}"  # pragma: no cover - the loop always returns
 
 
 def _json(body: bytes) -> Any:
@@ -96,7 +161,14 @@ class NotionProvider:
             "Content-Type": "application/json",
         }
         payload = json.dumps(body).encode("utf-8") if body is not None else None
-        status, _headers, raw = self.transport(method, url, headers, payload)
+        status, _headers, raw = _with_retries(
+            self.transport,
+            method,
+            url,
+            headers,
+            payload,
+            on_retry=getattr(self, "on_retry", None),
+        )
         data = _json(raw)
         if status in (401, 403):
             raise ProviderError(
@@ -129,18 +201,64 @@ class NotionProvider:
         return data
 
     # -- operations ------------------------------------------------------
-    def search_pages(self, query: str = "", page_size: int = 25) -> List[NotionPage]:
+    def search_pages(
+        self, query: str = "", page_size: int = 25, max_pages: int = 5
+    ) -> List[NotionPage]:
+        """Search, following Notion's cursor.
+
+        Notion returns at most 100 results per call and a `next_cursor` when
+        there are more. Stopping at the first page silently hid every page after
+        the hundredth, which is exactly the case where browsing matters.
+        """
+
         body = {
             "filter": {"property": "object", "value": "page"},
             "page_size": max(1, min(page_size, 100)),
         }
         if query:
             body["query"] = query
-        data = self._call("POST", "/search", body)
-        pages = []
-        for item in data.get("results", []) if isinstance(data, dict) else []:
-            pages.append(_page_from_notion(item))
+        pages: List[NotionPage] = []
+        cursor = None
+        for _ in range(max(1, max_pages)):
+            if cursor:
+                body["start_cursor"] = cursor
+            data = self._call("POST", "/search", body)
+            if not isinstance(data, dict):
+                break
+            for item in data.get("results", []):
+                pages.append(_page_from_notion(item))
+            if not data.get("has_more"):
+                break
+            cursor = data.get("next_cursor")
+            if not cursor:
+                break
         return pages
+
+    def test_connection(self) -> Dict[str, Any]:
+        """Prove the token works, and say what it can see."""
+
+        me = self._call("GET", "/users/me")
+        owner = {}
+        if isinstance(me, dict):
+            owner = me.get("bot", {}).get("owner", {}) if isinstance(me.get("bot"), dict) else {}
+        workspace = ""
+        if isinstance(owner, dict):
+            workspace = str(
+                (owner.get("workspace") or {}).get("name", "")
+                if isinstance(owner.get("workspace"), dict)
+                else ""
+            )
+        pages = self.search_pages(page_size=5, max_pages=1)
+        return {
+            "ok": True,
+            "detail": {
+                "name": str(me.get("name", "")) if isinstance(me, dict) else "",
+                "type": str(me.get("type", "")) if isinstance(me, dict) else "",
+                "workspace": workspace,
+                "visible_pages_sample": len(pages),
+                "first_pages": [page.title for page in pages[:5]],
+            },
+        }
 
     def get_page(self, page_id: str) -> NotionPage:
         return _page_from_notion(self._call("GET", f"/pages/{page_id}"))
@@ -262,7 +380,14 @@ class SheetsProvider:
             "Content-Type": "application/json",
         }
         payload = json.dumps(body).encode("utf-8") if body is not None else None
-        status, _headers, raw = self.transport(method, url, headers, payload)
+        status, _headers, raw = _with_retries(
+            self.transport,
+            method,
+            url,
+            headers,
+            payload,
+            on_retry=getattr(self, "on_retry", None),
+        )
         data = _json(raw)
         if status in (401, 403):
             raise ProviderError(
@@ -288,24 +413,52 @@ class SheetsProvider:
             )
         return data
 
-    def list_spreadsheets(self, page_size: int = 50) -> List[Dict[str, str]]:
-        query = urllib.parse.urlencode(
-            {
+    def list_spreadsheets(
+        self, page_size: int = 50, max_pages: int = 5
+    ) -> List[Dict[str, str]]:
+        """List spreadsheets, following Drive's `nextPageToken`.
+
+        Drive returns 100 files at most per page; without the token a user with
+        more than a hundred spreadsheets could not reach the rest.
+        """
+
+        found: List[Dict[str, str]] = []
+        token = None
+        for _ in range(max(1, max_pages)):
+            params = {
                 "q": "mimeType='application/vnd.google-apps.spreadsheet' and trashed=false",
                 "pageSize": max(1, min(page_size, 100)),
-                "fields": "files(id,name,modifiedTime)",
+                "fields": "nextPageToken,files(id,name,modifiedTime)",
             }
-        )
-        data = self._call("GET", f"{DRIVE_BASE}?{query}")
-        files = data.get("files", []) if isinstance(data, dict) else []
-        return [
-            {
-                "id": str(item.get("id", "")),
-                "name": str(item.get("name", "")),
-                "modified_time": item.get("modifiedTime"),
-            }
-            for item in files
-        ]
+            if token:
+                params["pageToken"] = token
+            data = self._call("GET", f"{DRIVE_BASE}?{urllib.parse.urlencode(params)}")
+            if not isinstance(data, dict):
+                break
+            for item in data.get("files", []):
+                found.append(
+                    {
+                        "id": str(item.get("id", "")),
+                        "name": str(item.get("name", "")),
+                        "modified_time": item.get("modifiedTime"),
+                    }
+                )
+            token = data.get("nextPageToken")
+            if not token:
+                break
+        return found
+
+    def test_connection(self) -> Dict[str, Any]:
+        """Exchange the refresh token and read one spreadsheet name."""
+
+        sheets = self.list_spreadsheets(page_size=5, max_pages=1)
+        return {
+            "ok": True,
+            "detail": {
+                "spreadsheets_visible_sample": len(sheets),
+                "first_spreadsheets": [item["name"] for item in sheets[:5]],
+            },
+        }
 
     def list_sheets(self, spreadsheet_id: str) -> List[str]:
         data = self._call(

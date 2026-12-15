@@ -71,6 +71,7 @@ const els = {
 };
 
 let treeVersion = 0;
+let progressTimer = null;
 let lastTreeKey = null;
 let lastContentKey = null;
 let shell = null;
@@ -374,14 +375,123 @@ async function openIntegrations() {
 
 async function loadIntegrations() {
   try {
-    const [status, jobs] = await Promise.all([
+    const [status, jobs, choices] = await Promise.all([
       api.integrations(),
       api.integrationJobs({ limit: 10 }),
+      api.integrationChoices().catch(() => ({ notion: {}, google_sheets: {} })),
     ]);
-    setState({ integrations: { status, jobs: jobs.jobs, error: null } });
+    // Keep the per-provider test result and testing flag across a reload.
+    const previous = state.integrations.status ? state.integrations.status.providers : [];
+    const providers = status.providers.map((provider) => {
+      const before = previous.find((entry) => entry.provider === provider.provider);
+      return {
+        ...provider,
+        testResult: before ? before.testResult : null,
+        testing: before ? before.testing : false,
+      };
+    });
+    setState({
+      integrations: {
+        status: { ...status, providers, progress: state.integrations.status?.progress || null },
+        jobs: jobs.jobs,
+        choices,
+        error: null,
+      },
+    });
   } catch (error) {
-    setState({ integrations: { status: null, jobs: [], error: error.message } });
+    setState({ integrations: { status: null, jobs: [], choices: null, error: error.message } });
   }
+}
+
+function setProviderTestResult(provider, patch) {
+  if (!state.integrations.status) return;
+  const providers = state.integrations.status.providers.map((entry) =>
+    entry.provider === provider ? { ...entry, ...patch } : entry,
+  );
+  setState({
+    integrations: {
+      ...state.integrations,
+      status: { ...state.integrations.status, providers },
+    },
+  });
+}
+
+async function handleTestConnection(provider) {
+  setProviderTestResult(provider, { testing: true, testResult: null });
+  try {
+    const body = await api.testIntegration(provider);
+    const detail = body.detail || {};
+    const summary = detail.first_pages
+      ? `It can see pages such as ${detail.first_pages.join(', ')}.`
+      : detail.first_spreadsheets
+        ? `It can see spreadsheets such as ${detail.first_spreadsheets.join(', ')}.`
+        : 'The provider accepted the credential.';
+    setProviderTestResult(provider, {
+      testing: false,
+      testResult: { ok: true, summary },
+    });
+  } catch (error) {
+    setProviderTestResult(provider, {
+      testing: false,
+      testResult: {
+        ok: false,
+        message: error.message,
+        hint: (error.details && error.details.hint_ar) || '',
+      },
+    });
+  }
+  await loadIntegrations();
+
+}
+
+/** Poll the newest job while an import or export is in flight. */
+function startProgressPolling() {
+  stopProgressPolling();
+  progressTimer = window.setInterval(async () => {
+    try {
+      const jobs = await api.integrationJobs({ limit: 1 });
+      const job = jobs.jobs && jobs.jobs[0];
+      if (!job || !state.integrations.status) return;
+      const progress = job.detail && job.detail.progress;
+      setState({
+        integrations: {
+          ...state.integrations,
+          status: {
+            ...state.integrations.status,
+            progress: progress || { done: 0, total: 0, step: `job ${job.status}` },
+          },
+        },
+      });
+    } catch {
+      /* a failed poll must not break the import */
+    }
+  }, 700);
+}
+
+function stopProgressPolling() {
+  if (progressTimer) {
+    window.clearInterval(progressTimer);
+    progressTimer = null;
+  }
+  if (state.integrations.status) {
+    setState({
+      integrations: {
+        ...state.integrations,
+        status: { ...state.integrations.status, progress: null },
+      },
+    });
+  }
+}
+
+async function pickImportFolder() {
+  if (state.folderId) return state.folderId;
+  const destination = await folderPickerDialog({
+    title: 'Where should the import go?',
+    message: 'Choose a folder for the imported page, or use the Vault root.',
+    confirmLabel: 'Use this folder',
+    loadTree: (parentId) => api.tree(parentId),
+  });
+  return destination === null ? undefined : destination;
 }
 
 async function afterIntegration(result, message) {
@@ -393,18 +503,26 @@ async function afterIntegration(result, message) {
 }
 
 async function handleNotionImport() {
-  const request = await askNotionImport();
+  const choices = (state.integrations.choices && state.integrations.choices.notion) || {};
+  const request = await askNotionImport({ lastPageId: choices.last_page_id || '' });
   if (!request) return;
+  const folderId = await pickImportFolder();
   await withBusy(async () => {
-    const result = await api.notionImport({
-      page_id: request.page_id,
-      replace: request.replace,
-    });
-    const warnings = result.warnings
-      ? ` ${result.warnings} block(s) could not be converted.`
-      : '';
-    await afterIntegration(result, `Imported ${result.item.name}.${warnings}`);
-    return result;
+    startProgressPolling();
+    try {
+      const result = await api.notionImport({
+        page_id: request.page_id,
+        folder_id: folderId || undefined,
+        replace: request.replace,
+      });
+      const warnings = result.warnings
+        ? ` ${result.warnings} block(s) could not be converted.`
+        : '';
+      await afterIntegration(result, `Imported ${result.item.name}.${warnings}`);
+      return result;
+    } finally {
+      stopProgressPolling();
+    }
   });
 }
 
@@ -419,17 +537,31 @@ async function handleNotionExport() {
 }
 
 async function handleSheetImport() {
-  const request = await askSheetImport();
+  const choices = (state.integrations.choices && state.integrations.choices.google_sheets) || {};
+  const request = await askSheetImport({
+    lastSpreadsheetId: choices.last_spreadsheet_id || '',
+    lastSheet: choices.last_sheet || '',
+  });
   if (!request) return;
+  const folderId = await pickImportFolder();
   await withBusy(async () => {
-    const result = await api.sheetsImport(request);
-    await afterIntegration(result, `Imported ${result.rows} row(s) into ${result.item.name}.`);
-    return result;
+    startProgressPolling();
+    try {
+      const result = await api.sheetsImport({ ...request, folder_id: folderId || undefined });
+      await afterIntegration(result, `Imported ${result.rows} row(s) into ${result.item.name}.`);
+      return result;
+    } finally {
+      stopProgressPolling();
+    }
   });
 }
 
 async function handleCsvExport() {
-  const request = await askCsvExport();
+  const choices = (state.integrations.choices && state.integrations.choices.google_sheets) || {};
+  const request = await askCsvExport({
+    lastSpreadsheetId: choices.last_spreadsheet_id || '',
+    lastSheet: choices.last_sheet || '',
+  });
   if (!request) return;
   await withBusy(async () => {
     const result = await api.sheetsExport(request);
@@ -735,6 +867,22 @@ function contentKey() {
   return [
     state.mode,
     state.integrations.status ? state.integrations.status.providers.length : 0,
+    // The test button and the progress bar change without changing the number
+    // of providers, so their state belongs in the key too; otherwise the
+    // screen keeps showing the old card after a test finishes.
+    state.integrations.status
+      ? state.integrations.status.providers
+          .map(
+            (provider) =>
+              `${provider.provider}:${provider.state}:${provider.testing ? 'testing' : 'idle'}:${
+                provider.testResult ? (provider.testResult.ok ? 'ok' : 'fail') : '-'
+              }`,
+          )
+          .join('|')
+      : '',
+    state.integrations.status && state.integrations.status.progress
+      ? `${state.integrations.status.progress.done}/${state.integrations.status.progress.total}`
+      : '',
     state.graph.data ? state.graph.data.returned_nodes : 0,
     state.backups.data ? state.backups.data.backups.length : 0,
     state.dashboard.sections.join(','),
@@ -941,6 +1089,7 @@ function renderContent() {
         browseSheets: handleSheetImport,
         importSheet: handleSheetImport,
         exportCsv: handleCsvExport,
+        testConnection: handleTestConnection,
       },
     });
     return;

@@ -38,6 +38,7 @@ from ..core.integration_credentials import (
 from ..db.connection import transaction
 from ..db.models import new_id, now_iso
 from . import file_service, organize_service, providers
+from . import settings_service
 from .notion_markdown import blocks_to_markdown
 from .vault_service import VaultContext
 
@@ -190,6 +191,29 @@ def finish_job(
                 now_iso(),
                 job_id,
             ),
+        )
+
+
+def update_progress(
+    ctx: VaultContext, job_id: str, done: int, total: int, step: str
+) -> None:
+    """Record how far a running job has got, so the interface is not a spinner."""
+
+    with transaction(ctx.conn):
+        row = ctx.conn.execute(
+            "SELECT detail FROM sync_jobs WHERE id = ?", (job_id,)
+        ).fetchone()
+        if row is None:
+            return
+        detail = {}
+        if row["detail"]:
+            try:
+                detail = json.loads(row["detail"])
+            except ValueError:
+                detail = {}
+        detail["progress"] = {"done": done, "total": total, "step": step}
+        ctx.conn.execute(
+            "UPDATE sync_jobs SET detail = ? WHERE id = ?", (json.dumps(detail)[:20000], job_id)
         )
 
 
@@ -369,6 +393,12 @@ def mappings_for_item(ctx: VaultContext, item_id: str) -> List[Dict[str, Any]]:
     return [dict(row) for row in rows]
 
 
+def choices(ctx: VaultContext) -> Dict[str, Any]:
+    """What the user picked last time, so the next import starts there."""
+
+    return settings_service.last_choices(ctx)
+
+
 def list_mappings(ctx: VaultContext, provider: Optional[str] = None) -> Dict[str, Any]:
     if provider:
         rows = ctx.conn.execute(
@@ -463,6 +493,7 @@ def import_notion_page(
                     page_id=page_id,
                     local_item_id=existing["id"],
                     local_path=existing["rel_path"],
+                    hint_ar=providers.HINTS_AR["already_imported"],
                 )
             if existing and replace:
                 backup_path = backup_item(ctx, existing["rel_path"], job_id)
@@ -479,7 +510,12 @@ def import_notion_page(
         attachment_files: List[str] = []
         assets_dir = None
         folder = file_service.resolve_folder(ctx, folder_id)
-        for url in conversion["attachments"]:
+        total_attachments = len(conversion["attachments"])
+        update_progress(ctx, job_id, 0, max(total_attachments, 1), "reading blocks")
+        for position, url in enumerate(conversion["attachments"], start=1):
+            update_progress(
+                ctx, job_id, position - 1, total_attachments, f"attachment {position}/{total_attachments}"
+            )
             try:
                 payload = notion.download(url)
             except providers.ProviderError as error:
@@ -525,6 +561,9 @@ def import_notion_page(
         else:
             item = file_service.create_file(ctx, folder_id, file_name, content)
 
+        settings_service.remember_choice(ctx, "notion", "last_page_id", page_id)
+        if folder_id:
+            settings_service.remember_choice(ctx, "notion", "last_folder_id", folder_id)
         mapping_id = record_mapping(
             ctx,
             "notion",
@@ -658,6 +697,9 @@ def export_notion_page(
     try:
         blocks = markdown_to_notion_blocks(content)
         created = notion.create_page(parent_page_id, title, blocks)
+        settings_service.remember_choice(
+            ctx, "notion", "last_parent_page_id", parent_page_id
+        )
         mapping_id = record_mapping(
             ctx,
             "notion",
@@ -860,6 +902,7 @@ def import_sheet(
                 f"'{rel_path}' already exists. Importing would overwrite it.",
                 rel_path=rel_path,
                 local_item_id=existing["id"],
+                hint_ar=providers.HINTS_AR["local_file_exists"],
             )
         if existing and replace:
             backup_path = backup_item(ctx, rel_path, job_id)
@@ -879,6 +922,10 @@ def import_sheet(
         else:
             item = file_service.create_file(ctx, folder_id, name, content)
 
+        settings_service.remember_choice(
+            ctx, "google_sheets", "last_spreadsheet_id", spreadsheet_id
+        )
+        settings_service.remember_choice(ctx, "google_sheets", "last_sheet", sheet)
         mapping_id = record_mapping(
             ctx,
             "google_sheets",
@@ -982,6 +1029,7 @@ def export_csv(
                 "Send confirm_replace: true to do it.",
                 spreadsheet_id=spreadsheet_id,
                 sheet=sheet,
+                hint_ar=providers.HINTS_AR["replace_not_confirmed"],
             )
 
         previous: List[List[str]] = []
@@ -1006,6 +1054,10 @@ def export_csv(
                     pass
             sheets.append_values(spreadsheet_id, sheet, rows)
 
+        settings_service.remember_choice(
+            ctx, "google_sheets", "last_spreadsheet_id", spreadsheet_id
+        )
+        settings_service.remember_choice(ctx, "google_sheets", "last_sheet", sheet)
         mapping_id = record_mapping(
             ctx,
             "google_sheets",
@@ -1058,6 +1110,35 @@ def export_csv(
 # ---------------------------------------------------------------------------
 # browsing
 # ---------------------------------------------------------------------------
+def test_connection(ctx: VaultContext, name: str, provider=None) -> Dict[str, Any]:
+    """Prove a provider works and say what it found.
+
+    This is the button a user presses after creating a credential: it answers with
+    a name they recognise (their Notion bot, their first spreadsheets) or with the
+    error and what to do about it.
+    """
+
+    if name not in PROVIDERS:
+        raise bad_request("unknown_provider", f"Unknown provider '{name}'.")
+    client = provider or build_provider(ctx.settings, name)
+    try:
+        result = client.test_connection()
+    except providers.ProviderError as error:
+        _record_provider_state(ctx, name, "invalid", error.message)
+        log(ctx, None, name, "error", f"Connection test failed: {error.message}", error.details)
+        raise _wrap(error)
+    _record_provider_state(ctx, name, "connected")
+    log(
+        ctx,
+        None,
+        name,
+        "info",
+        "Connection test succeeded.",
+        result.get("detail"),
+    )
+    return {"provider": name, "ok": True, "detail": result.get("detail", {})}
+
+
 def browse_notion(ctx: VaultContext, query: str = "", provider=None) -> Dict[str, Any]:
     notion = provider or build_provider(ctx.settings, "notion")
     try:

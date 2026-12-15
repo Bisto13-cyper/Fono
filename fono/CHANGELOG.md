@@ -4,6 +4,56 @@ All notable changes to Fono are recorded here. This project follows
 [Semantic Versioning](https://semver.org/) loosely: the version moves when a
 phase lands, not on every commit.
 
+## [0.6.0] - 2026-12-15
+
+Phase 6: the integrations polish pass and a Notion-style live Markdown editor.
+One schema change (a `settings` table for remembered choices), schema version 4.
+
+### Added - live Markdown editor
+
+- The Markdown editor is now a live editing surface: headings, bold, italic,
+  strikethrough, inline code, bulleted and numbered lists, to-dos, quotes, code
+  blocks, tables, dividers, images and links render in place while editing. The
+  file on disk stays ordinary Markdown.
+- Typing shortcuts: `# `, `## `, `### `, `- `, `1. `, `[] `, `> ` and triple
+  backticks. The block converts in place, so the caret stays where the user is
+  typing and undo still works.
+- A fixed toolbar at the bottom of the editor with H1 H2 H3, bold, italic,
+  strikethrough, inline code, link, image, bulleted list, numbered list, to-do,
+  quote, code block, table, divider, undo and redo. On a phone it becomes a
+  fixed bar that scrolls sideways.
+- Keyboard shortcuts: `Ctrl/Cmd+B`, `Ctrl/Cmd+I`, `Ctrl/Cmd+Z`, `Ctrl/Cmd+Shift+Z`
+  (and `Ctrl+Y`), `Ctrl/Cmd+S`.
+- A construct the editor cannot represent faithfully (raw HTML, footnotes, math,
+  directives) keeps its exact Markdown text visible and is written back
+  unchanged.
+- Arabic content is laid out right to left per block; a mostly-Latin line stays
+  left to right. The file text is never changed by the direction.
+- `scripts/test_live_markdown.mjs`: 51 round-trip checks that a file survives
+  open, edit one character, and save unchanged everywhere else.
+
+### Added - integrations
+
+- `POST /api/integrations/{provider}/test` and `GET /api/integrations/choices`.
+- A `settings` table (migration `004_settings.sql`) remembers the last Notion
+  page, Notion parent page, spreadsheet and sheet per Vault.
+- Imports and exports remember the last choice and prefill the prompt with it.
+- Imports ask for the destination folder instead of always writing to the root.
+- Import jobs report progress (`detail.progress`, polled by the screen).
+- Every provider error carries an Arabic next step (`details.hint_ar`), shown
+  under the failure on the integrations screen.
+
+### Fixed
+
+- Notion search stopped at the first 100 results; it now follows `next_cursor`
+  (up to 5 pages). Google Drive listings follow `nextPageToken`.
+- A 429 or a 5xx from Notion or Google failed the whole operation; requests are
+  now retried up to three times, honouring `Retry-After`.
+- The test-connection result never appeared on screen: the content renderer
+  skipped re-rendering because its cache key ignored per-provider test state.
+- Provider cards pushed their buttons off-screen when the other card's step list
+  was open; the buttons now sit above the steps and cards no longer stretch.
+
 ## [0.5.0] - 2026-12-14
 
 Phase 5: backup and restore, recovery, a large-library performance pass, and the

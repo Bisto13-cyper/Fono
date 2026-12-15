@@ -504,3 +504,229 @@
   font-size: 12px;
   padding: 2px 8px;
 }
+
+/* ---------------------------------------------------------- live Markdown */
+
+.live-md {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  flex: 1 1 auto;
+  position: relative;
+}
+
+.live-md-surface {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  padding: 18px 22px 84px;
+  outline: none;
+  line-height: 1.65;
+  font-size: 16px;
+  counter-reset: lm-ol;
+}
+
+.live-md-surface:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+
+/* Every block is a div; the type is styling plus a CSS marker. */
+.lm-block {
+  margin: 0.35em 0;
+  min-height: 1.4em;
+  outline: none;
+}
+
+.lm-block[data-type="heading"][data-level="1"] {
+  font-size: 1.9em;
+  font-weight: 700;
+  margin: 0.6em 0 0.3em;
+}
+
+.lm-block[data-type="heading"][data-level="2"] {
+  font-size: 1.45em;
+  font-weight: 700;
+  margin: 0.7em 0 0.3em;
+}
+
+.lm-block[data-type="heading"][data-level="3"] {
+  font-size: 1.18em;
+  font-weight: 700;
+  margin: 0.7em 0 0.25em;
+}
+
+.lm-block[data-type="bullet"],
+.lm-block[data-type="ordered"],
+.lm-block[data-type="todo"] {
+  padding-left: 1.5em;
+  position: relative;
+}
+
+.lm-block[data-type="bullet"]::before {
+  content: "•";
+  position: absolute;
+  left: 0.35em;
+  color: var(--text-muted);
+}
+
+.lm-block[data-type="ordered"]::before {
+  counter-increment: lm-ol;
+  content: counter(lm-ol) ".";
+  position: absolute;
+  left: 0;
+  color: var(--text-muted);
+  min-width: 1.2em;
+}
+
+.live-md-surface .lm-block[data-type="paragraph"] ~ .lm-block[data-type="ordered"] {
+  counter-increment: none;
+}
+
+.lm-block[data-type="todo"] {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding-left: 0.2em;
+}
+
+.lm-block[data-type="todo"] input[type="checkbox"] {
+  margin-top: 0.4em;
+  flex: 0 0 auto;
+}
+
+.lm-block[data-type="quote"] {
+  padding-left: 12px;
+  border-left: 3px solid var(--accent);
+  color: var(--text-muted);
+}
+
+.lm-block[data-type="code"] {
+  font-family: var(--mono);
+  font-size: 13px;
+  white-space: pre-wrap;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 10px 12px;
+  overflow-x: auto;
+}
+
+.lm-block[data-type="divider"] {
+  margin: 1em 0;
+}
+
+.lm-block[data-type="divider"] hr {
+  border: 0;
+  border-top: 1px solid var(--border-strong);
+  margin: 0;
+}
+
+.lm-block[data-type="image"] img {
+  max-width: 100%;
+  border-radius: var(--radius-sm);
+  display: block;
+}
+
+.lm-block[data-type="image"] .lm-caption {
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.lm-block[data-type="table"] table {
+  border-collapse: collapse;
+  width: 100%;
+}
+
+.lm-block[data-type="table"] th,
+.lm-block[data-type="table"] td {
+  border: 1px solid var(--border);
+  padding: 6px 8px;
+  min-width: 60px;
+  text-align: left;
+}
+
+.lm-block[data-type="table"] th {
+  background: var(--surface-2);
+  font-weight: 600;
+}
+
+.lm-block[data-type="raw"],
+.lm-block[data-type="frontmatter"] {
+  font-family: var(--mono);
+  font-size: 13px;
+  white-space: pre-wrap;
+  border-left: 3px solid var(--warn);
+  background: var(--warn-soft);
+  padding: 4px 8px;
+}
+
+.lm-block[data-type="frontmatter"] {
+  border-left-color: var(--border-strong);
+  background: var(--surface-2);
+  color: var(--text-muted);
+}
+
+.live-md-surface code {
+  background: var(--surface-2);
+  border-radius: 4px;
+  padding: 1px 4px;
+  font-family: var(--mono);
+  font-size: 0.92em;
+}
+
+.live-md-surface a {
+  color: var(--accent-strong);
+}
+
+.live-md-toolbar {
+  position: sticky;
+  bottom: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 8px 10px;
+  border-top: 1px solid var(--border);
+  background: var(--surface);
+  z-index: 5;
+}
+
+.live-md-btn {
+  min-width: 34px;
+  min-height: 34px;
+  padding: 0 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: inherit;
+  font: inherit;
+  font-size: 14px;
+  cursor: pointer;
+}
+
+.live-md-btn:hover,
+.live-md-btn:focus-visible {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+}
+
+@media (max-width: 860px) {
+  .live-md-surface {
+    padding: 12px 14px 96px;
+  }
+
+  .live-md-toolbar {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    padding: 6px 8px calc(6px + env(safe-area-inset-bottom));
+    overflow-x: auto;
+    flex-wrap: nowrap;
+  }
+
+  .live-md-btn {
+    min-width: 40px;
+    min-height: 40px;
+  }
+}

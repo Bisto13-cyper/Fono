@@ -7,6 +7,29 @@ a fast, safe file manager and (from Phase 2) editors on top of it.
 The Arabic README is the primary one: [`README.md`](README.md). This file is the
 English version of the same instructions.
 
+## The live Markdown editor (0.6.0)
+
+The Markdown editor works like Notion: you type on the page itself, formatted, not
+in a code box. Headings, bold, italic, strikethrough, inline code, bulleted and
+numbered lists, to-dos, quotes, code blocks, tables, dividers and images render
+where you type. The file on disk stays ordinary Markdown, and every save still
+goes through the version check and the atomic replace.
+
+- Shortcuts while typing: `# `, `## `, `### ` for headings, `- ` for a bullet,
+  `1. ` for a numbered item, `[] ` for a to-do, `> ` for a quote, and triple
+  backticks for a code block. The block converts in place, so the caret stays
+  where you are and undo keeps working.
+- A fixed toolbar under the editor: H1 H2 H3, bold, italic, strikethrough, code,
+  link, image, bulleted list, numbered list, to-do, quote, code block, table,
+  divider, undo and redo. On a phone the toolbar is fixed at the bottom and
+  scrolls sideways.
+- Keyboard: `Ctrl/Cmd+B`, `Ctrl/Cmd+I`, `Ctrl/Cmd+Z`, `Ctrl/Cmd+Shift+Z`,
+  `Ctrl/Cmd+S`.
+- Anything the editor cannot represent faithfully (raw HTML, footnotes, math)
+  stays visible as its Markdown text and is written back unchanged.
+- Arabic is laid out right to left per block, English left to right, and the file
+  text does not change.
+
 ## Running Fono locally (0.5.0)
 
 Requirements: Python 3.10 or newer. No Node, no build step, no CDN, no network
@@ -94,6 +117,16 @@ on macOS, `%APPDATA%\fono` on Windows.
 
 `integrations.json` lives outside the Vault and outside this repository, so it is
 never committed. Never put a token in a file inside the Vault.
+
+### The credential steps are on the screen
+
+The Integrations screen now shows numbered steps per provider with exact links
+(the Notion integrations page, the consent screen, the credentials page, the OAuth
+Playground), a copy button for each credential name, and a **Test connection**
+button that says what it actually found: the first pages or spreadsheets it can
+see, or why the credential was refused with a plain Arabic next step under it.
+The last page or sheet you used is remembered and prefilled next time, and an
+import asks which folder to put the file in.
 
 ### What the buttons do
 

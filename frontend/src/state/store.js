@@ -40,7 +40,7 @@ export const state = {
     error: null,
   },
   index: { status: null, watcher: null },
-  integrations: { status: null, jobs: [], error: null },
+  integrations: { status: null, jobs: [], choices: null, error: null },
   graph: { data: null, error: null, focusId: null },
   backups: { data: null, error: null },
   dashboard: { sections: ['favorites', 'recent', 'tags', 'index'] },

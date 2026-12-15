@@ -1222,6 +1222,7 @@ dialog::backdrop {
   grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
   gap: 12px;
   margin-bottom: 18px;
+  align-items: start;
 }
 
 .provider-card {
@@ -1499,4 +1500,44 @@ dialog::backdrop {
   display: flex;
   flex-wrap: wrap;
   gap: 4px;
+}
+
+/* Part A: connection test result and the Arabic hint under an error. */
+.provider-test-ok {
+  margin: 0;
+  font-size: 13px;
+  color: var(--accent-strong);
+}
+
+.provider-test-fail {
+  margin: 0;
+  font-size: 13px;
+  color: var(--danger);
+}
+
+.provider-hint-ar {
+  margin: 0;
+  font-size: 13px;
+  color: var(--text-muted);
+  line-height: 1.6;
+}
+
+.step-copy {
+  margin-inline-start: 6px;
+  font-size: 12px;
+  min-height: 28px;
+}
+
+.integration-progress {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 0 12px;
+  font-size: 13px;
+  color: var(--text-muted);
+}
+
+.integration-progress progress {
+  width: 180px;
+  height: 8px;
 }
