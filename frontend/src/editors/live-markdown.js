@@ -225,24 +225,45 @@ function readBlock(lines, index) {
     };
   }
 
-  if (/^\s{2,}\S/.test(line)) {
-    // Indented content is a nested list or a code block: keep it verbatim.
-    return { block: { type: 'raw', text: line }, next: index + 1 };
-  }
+  // A nested list item keeps its indentation, which is its depth.
+  const indentMatch = line.match(/^( {2,})(.*)$/);
+  const indentLevel = indentMatch ? Math.min(Math.floor(indentMatch[1].length / 2), 5) : 0;
+  const listText = indentMatch ? indentMatch[2] : line;
+  const listTrimmed = listText.trim();
 
-  const todo = trimmed.match(/^[-*]\s+\[( |x|X)\]\s+(.*)$/);
+  const todo = listTrimmed.match(/^[-*]\s+\[( |x|X)\]\s+(.*)$/);
   if (todo) {
     return {
-      block: { type: 'todo', checked: todo[1].toLowerCase() === 'x', text: todo[2] },
+      block: {
+        type: 'todo',
+        checked: todo[1].toLowerCase() === 'x',
+        text: todo[2],
+        level: indentLevel,
+      },
       next: index + 1,
     };
   }
 
-  const bullet = trimmed.match(/^[-*+]\s+(.*)$/);
-  if (bullet) return { block: { type: 'bullet', text: bullet[1] }, next: index + 1 };
+  const bullet = listTrimmed.match(/^[-*+]\s+(.*)$/);
+  if (bullet) {
+    return {
+      block: { type: 'bullet', text: bullet[1], level: indentLevel },
+      next: index + 1,
+    };
+  }
 
-  const ordered = trimmed.match(/^(\d{1,9})[.)]\s+(.*)$/);
-  if (ordered) return { block: { type: 'ordered', text: ordered[2] }, next: index + 1 };
+  const ordered = listTrimmed.match(/^(\d{1,9})[.)]\s+(.*)$/);
+  if (ordered) {
+    return {
+      block: { type: 'ordered', text: ordered[2], level: indentLevel },
+      next: index + 1,
+    };
+  }
+
+  if (indentMatch) {
+    // Other indented content is kept verbatim rather than guessed at.
+    return { block: { type: 'raw', text: line }, next: index + 1 };
+  }
 
   // A callout is a blockquote whose first line names its kind: > [!note] Title.
   const callout = trimmed.match(/^>\s*\[!(\w+)\]\s*(.*)$/);
@@ -341,13 +362,13 @@ export function serializeBlocks(blocks) {
         push([block.text]);
         break;
       case 'bullet':
-        push([`- ${block.text}`]);
+        push([`${'  '.repeat(block.level || 0)}- ${block.text}`]);
         break;
       case 'ordered':
-        push([`1. ${block.text}`]);
+        push([`${'  '.repeat(block.level || 0)}1. ${block.text}`]);
         break;
       case 'todo':
-        push([`- [${block.checked ? 'x' : ' '}] ${block.text}`]);
+        push([`${'  '.repeat(block.level || 0)}- [${block.checked ? 'x' : ' '}] ${block.text}`]);
         break;
       case 'quote':
         push([`> ${block.text}`]);
@@ -585,6 +606,7 @@ export function createLiveMarkdownEditor({
 
   function fillBlock(element, block) {
     element.textContent = '';
+    if (block.level) element.dataset.level = String(block.level);
     switch (block.type) {
       case 'heading':
         element.dataset.type = 'heading';
@@ -667,6 +689,7 @@ export function createLiveMarkdownEditor({
         details.className = 'lm-toggle';
         details.open = openToggles.has(toggleKey(block.summary));
         const summary = document.createElement('summary');
+        summary.setAttribute('dir', 'auto');
         summary.textContent = block.summary || 'Toggle';
         const body = document.createElement('div');
         body.className = 'lm-children';
@@ -764,7 +787,26 @@ export function createLiveMarkdownEditor({
         element.append(link);
         break;
       }
-      case 'frontmatter':
+      case 'frontmatter': {
+        // The page opens on its content. The block stays editable, one click
+        // away, because those keys are how the page finds its Notion twin.
+        element.dataset.type = 'frontmatter';
+        const details = document.createElement('details');
+        details.className = 'lm-frontmatter';
+        const summary = document.createElement('summary');
+        const keys = (block.text || '')
+          .split('\n')
+          .slice(1, -1)
+          .map((line) => line.split(':')[0].trim())
+          .filter(Boolean);
+        summary.textContent = `Page details · ${keys.length ? keys.join(', ') : 'frontmatter'}`;
+        const body = document.createElement('div');
+        body.className = 'lm-frontmatter-body';
+        body.textContent = block.text || '';
+        details.append(summary, body);
+        element.append(details);
+        break;
+      }
       case 'raw':
         element.dataset.type = block.type;
         element.textContent = block.text || '';
@@ -813,25 +855,28 @@ export function createLiveMarkdownEditor({
     return element;
   }
 
-  const ARABIC_RE = /[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF\uFB50-\uFDFF\uFE70-\uFEFF]/g;
-  const LATIN_RE = /[A-Za-z\u00C0-\u024F]/g;
-
   /**
-   * Arabic content reads right to left. A block whose letters are mostly
-   * Arabic gets dir="rtl", so the browser orders and aligns it correctly.
-   * A block with more Latin letters stays left to right.
+   * Direction is decided by the browser, per block.
+   *
+   * `dir="auto"` uses the first strong character of the element, so an Arabic
+   * heading puts its colon on the left and an English sentence inside an Arabic
+   * page keeps its own order. Deciding by letter count got "أفكار:" wrong,
+   * because the count says nothing about which end the line starts at.
    */
   function applyDirection(element) {
     if (!element || !element.dataset) return;
-    if (['code', 'table', 'image', 'divider'].includes(element.dataset.type)) {
+    const type = element.dataset.type;
+    if (type === 'table') {
+      // A table has no direction of its own; each cell decides for itself.
+      element.removeAttribute('dir');
+      element.querySelectorAll('th, td').forEach((cell) => cell.setAttribute('dir', 'auto'));
+      return;
+    }
+    if (['code', 'divider', 'image'].includes(type)) {
       element.removeAttribute('dir');
       return;
     }
-    const text = element.textContent || '';
-    const arabic = (text.match(ARABIC_RE) || []).length;
-    const latin = (text.match(LATIN_RE) || []).length;
-    if (arabic > 0 && arabic >= latin) element.setAttribute('dir', 'rtl');
-    else element.removeAttribute('dir');
+    element.setAttribute('dir', 'auto');
   }
 
   function blockText(element) {
@@ -913,6 +958,7 @@ export function createLiveMarkdownEditor({
         type: 'todo',
         checked: Boolean(element.querySelector('input')?.checked),
         text: blockText(element),
+        level: Number(element.dataset.level || 0),
       };
     }
     if (type === 'heading') {
@@ -922,10 +968,16 @@ export function createLiveMarkdownEditor({
         text: blockText(element),
       };
     }
-    if (type === 'frontmatter' || type === 'raw') {
+    if (type === 'frontmatter') {
+      return {
+        type: 'frontmatter',
+        text: element.querySelector('.lm-frontmatter-body')?.textContent || '',
+      };
+    }
+    if (type === 'raw') {
       return { type, text: element.textContent };
     }
-    return { type, text: blockText(element) };
+    return { type, text: blockText(element), level: Number(element.dataset.level || 0) };
   }
 
   function blocksFromDom() {
@@ -1043,6 +1095,11 @@ export function createLiveMarkdownEditor({
 
   surface.addEventListener('input', () => {
     if (composing) return;
+    if (slash) {
+      const query = blockText(currentBlock()).trim();
+      if (query.startsWith('/')) openSlash(query.slice(1));
+      else closeSlash();
+    }
     const block = currentBlock();
     if (block && (block.dataset.type === 'paragraph' || block.dataset.type === 'heading')) {
       const text = block.textContent.replace(/\u200b/g, '');
@@ -1062,6 +1119,35 @@ export function createLiveMarkdownEditor({
 
   surface.addEventListener('keydown', (event) => {
     const meta = event.metaKey || event.ctrlKey;
+    if (slash) {
+      if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+        event.preventDefault();
+        moveSlash(event.key === 'ArrowDown' ? 1 : -1);
+        return;
+      }
+      if (event.key === 'Enter') {
+        const options = Array.from(slash.querySelectorAll('button'));
+        if (options[slashIndex]) {
+          event.preventDefault();
+          options[slashIndex].dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+        }
+        return;
+      }
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        closeSlash();
+        return;
+      }
+    }
+    if (event.key === '/' && !event.shiftKey) {
+      const block = currentBlock();
+      if (block && !blockText(block).trim()) {
+        // Only an empty block opens the menu, so a URL is never eaten.
+        event.preventDefault();
+        openSlash('');
+        return;
+      }
+    }
     if (meta && event.key.toLowerCase() === 's') {
       event.preventDefault();
       if (onSave) onSave();
@@ -1197,6 +1283,150 @@ export function createLiveMarkdownEditor({
   }
 
   /* ---- paste -------------------------------------------------------- */
+  /* ---- the slash menu ---------------------------------------------- */
+  const SLASH_ITEMS = [
+    { type: 'paragraph', label: 'Text', key: 'plain' },
+    { type: 'heading', level: 1, label: 'Heading 1', key: '#' },
+    { type: 'heading', level: 2, label: 'Heading 2', key: '##' },
+    { type: 'heading', level: 3, label: 'Heading 3', key: '###' },
+    { type: 'bullet', label: 'Bulleted list', key: '- ' },
+    { type: 'ordered', label: 'Numbered list', key: '1. ' },
+    { type: 'todo', label: 'To-do', key: '[] ' },
+    { type: 'quote', label: 'Quote', key: '> ' },
+    { type: 'callout', label: 'Callout', key: '[!note]' },
+    { type: 'code', label: 'Code block', key: '```' },
+    { type: 'toggle', label: 'Toggle', key: '<details>' },
+    { type: 'table', label: 'Table', key: 'table' },
+    { type: 'divider', label: 'Divider', key: '---' },
+    { type: 'math', label: 'Math', key: '$$' },
+    { type: 'toc', label: 'Table of contents', key: '[toc]' },
+  ];
+
+  let slash = null;
+  let slashIndex = 0;
+
+  function closeSlash() {
+    if (slash) {
+      slash.remove();
+      slash = null;
+    }
+  }
+
+  function openSlash(query = '') {
+    const block = currentBlock();
+    if (!block) return;
+    closeSlash();
+    const items = SLASH_ITEMS.filter((item) =>
+      item.label.toLowerCase().includes(query.toLowerCase()),
+    );
+    if (!items.length) return;
+    slashIndex = 0;
+    slash = document.createElement('div');
+    slash.className = 'lm-slash';
+    slash.setAttribute('role', 'listbox');
+    items.forEach((item, position) => {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.setAttribute('role', 'option');
+      button.setAttribute('aria-selected', position === 0 ? 'true' : 'false');
+      const label = document.createElement('span');
+      label.textContent = item.label;
+      const key = document.createElement('span');
+      key.className = 'lm-slash-key';
+      key.textContent = item.key;
+      button.append(label, key);
+      button.addEventListener('mousedown', (event) => {
+        event.preventDefault();
+        applySlashItem(item, block);
+      });
+      slash.append(button);
+    });
+    const rect = block.getBoundingClientRect();
+    const host = surface.getBoundingClientRect();
+    slash.style.left = `${Math.max(8, rect.left - host.left)}px`;
+    slash.style.top = `${rect.bottom - host.top + 4}px`;
+    block.append(slash);
+  }
+
+  function moveSlash(delta) {
+    if (!slash) return;
+    const options = Array.from(slash.querySelectorAll('button'));
+    slashIndex = (slashIndex + delta + options.length) % options.length;
+    options.forEach((option, position) => {
+      option.setAttribute('aria-selected', position === slashIndex ? 'true' : 'false');
+    });
+    options[slashIndex].scrollIntoView({ block: 'nearest' });
+  }
+
+  function applySlashItem(item, block) {
+    closeSlash();
+    const text = blockText(block).replace(/\/.*$/, '').trim();
+    block.textContent = '';
+    retype(block, item.type, { level: item.level });
+    if (item.type === 'toggle') {
+      block.querySelector('summary').textContent = text || 'Toggle';
+    } else if (item.type === 'code' || item.type === 'math') {
+      fillBlock(block, { type: item.type, text: text, language: '' });
+    } else if (item.type === 'table') {
+      fillBlock(block, { type: 'table', header: ['Column', 'Column'], align: [], rows: [['', '']] });
+    } else if (item.type === 'divider' || item.type === 'toc') {
+      fillBlock(block, { type: item.type });
+    } else if (item.type === 'callout') {
+      fillBlock(block, { type: 'callout', kind: 'note', title: text || 'Note', lines: [] });
+    } else {
+      block.textContent = text;
+    }
+    placeCaret(block, true);
+    snapshot();
+    if (onChange) onChange(value());
+  }
+
+  /* ---- the block handle ------------------------------------------- */
+  let handle = null;
+
+  function showHandle(block) {
+    if (!block || readOnly) return;
+    if (!handle) {
+      handle = document.createElement('button');
+      handle.type = 'button';
+      handle.className = 'lm-handle';
+      handle.textContent = '⠿';
+      handle.title = 'Move this block';
+      handle.setAttribute('aria-label', 'Move this block');
+      handle.addEventListener('mousedown', (event) => event.preventDefault());
+      handle.addEventListener('click', () => {
+        const target = handle.dataset.block;
+        const element = target ? surface.querySelector(`[data-block-id="${target}"]`) : null;
+        if (!element) return;
+        const previous = element.previousElementSibling;
+        if (previous) {
+          surface.insertBefore(element, previous);
+          snapshot();
+          if (onChange) onChange(value());
+        }
+      });
+      root.append(handle);
+    }
+    if (!block.dataset.blockId) {
+      block.dataset.blockId = `b${Math.random().toString(36).slice(2, 9)}`;
+    }
+    const rect = block.getBoundingClientRect();
+    const host = root.getBoundingClientRect();
+    handle.dataset.block = block.dataset.blockId;
+    handle.style.left = `${Math.max(2, rect.left - host.left - 24)}px`;
+    handle.style.top = `${rect.top - host.top + 2}px`;
+    handle.hidden = false;
+  }
+
+  surface.addEventListener('mouseover', (event) => {
+    const block = event.target.closest?.('.lm-block');
+    if (block && surface.contains(block)) showHandle(block);
+  });
+
+  surface.addEventListener('mouseleave', () => {
+    if (handle) handle.hidden = true;
+  });
+
   surface.addEventListener('paste', (event) => {
     const text = event.clipboardData?.getData('text/plain');
     if (text == null) return;

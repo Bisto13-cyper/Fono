@@ -911,3 +911,57 @@ fences) rather than against his own pages. A page whose export uses `<aside>`
 callouts still arrives as a raw block, visible and unchanged, not as a styled
 callout.
 
+## 12. Phase 0.8 verification: his page, imported
+
+### 12.1 The import, on his page shape
+
+`backend/app/tests/test_notion_parity.py` replays the page from his screenshot: an
+Arabic title, a toggle holding a toggle holding a toggle, a callout, a table with
+a header, a Python code block, a table of contents, an equation, and a paragraph
+that mixes Arabic and English. Through the real import path (fake transport, real
+service):
+
+- `unsupported_blocks == []` and `warnings == 0`
+- three `<details>` blocks with matching closes, the deepest body inside the
+  innermost summary
+- `> [!danger] ⚠️ لا تنسَ النسخ الاحتياطي`
+- ```` ```python ```` with the code intact
+- `| المكان | Cost |` with an alignment row
+- `$$` … `$$` and `[toc]`
+
+### 12.2 The same file in real Chrome
+
+The Markdown the import produced was written to a page and opened at 1440x900 and
+at 400x860: **14/14 checks**.
+
+| Check | Evidence |
+| --- | --- |
+| frontmatter collapsed | `details.open === false`, 30 px tall |
+| chip text | `Page details · notion_id, notion_url, notion_edited` |
+| Arabic heading | `dir="auto"`, colon on the right in the screenshot |
+| page title | `dir="auto"` |
+| toggles | 3, nested three deep |
+| callout | `data-kind="danger"` |
+| table cells | `dir="auto"` each |
+| toolbar at 1440 | on screen |
+| 400 wide | `scrollWidth 400 = innerWidth 400`, editor 376 wide, toolbar 49 px at the bottom |
+
+Screenshots: `shot8-arabic-desktop.png`, `shot8-arabic-phone.png`.
+
+### 12.3 Suite
+
+`pytest`: 270 passed. Round-trip suite: **82/82**, now covering nested lists at
+three depths, the frontmatter chip, `dir="auto"` on text blocks and table cells,
+and no direction on code.
+
+### 12.4 What is still not Notion
+
+- Columns are written in reading order: Markdown has no side-by-side layout.
+- An inline database arrives as one line naming it, not as a table of its rows.
+- Embeds, videos and PDFs become link cards; there is no player.
+- Drag is one step at a time (a handle that moves a block up), not free dragging
+  with a drop indicator.
+- Notion's keyboard map is partly there: Enter, Backspace at the start of a block,
+  Ctrl/Cmd+B/I/Z/S, the slash menu. Notion's own block-level shortcuts (Ctrl+Alt+1
+  for a heading, for example) are not wired.
+

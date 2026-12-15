@@ -246,6 +246,8 @@ export class EditorPanel {
     titles.className = 'editor-titles';
     const name = document.createElement('h2');
     name.className = 'editor-title';
+    // An Arabic title puts its punctuation on the right; the browser decides.
+    name.setAttribute('dir', 'auto');
     name.textContent = this.item.name;
     const meta = document.createElement('p');
     meta.className = 'editor-meta';

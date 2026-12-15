@@ -41,12 +41,14 @@
   width: 26px;
   height: 26px;
   display: block;
+  flex: 0 0 auto;
   filter: drop-shadow(0 0 6px var(--wordmark-glow));
 }
 
 /* The wordmark: a blue gradient with one bright pass, lit rather than merely
    coloured, and a glow that keeps it readable on the dark shell. */
 .brand-word {
+  flex: 0 0 auto;
   font-size: 20px;
   font-weight: 700;
   letter-spacing: 0.2px;
@@ -67,6 +69,15 @@
 }
 
 @media (max-width: 560px) {
+  .brand {
+    gap: 7px;
+  }
+
+  .brand-mark {
+    width: 22px;
+    height: 22px;
+  }
+
   .brand-word {
     font-size: 18px;
   }
@@ -186,4 +197,21 @@
   .scrim {
     display: none;
   }
+}
+
+/* User text decides its own direction, in the shell as well as the editor. */
+.editor-title,
+.crumb,
+.tree-label,
+.file-pick-name,
+.file-pick-path,
+.vault-chip,
+#content tbody td:first-child {
+  unicode-bidi: plaintext;
+}
+
+.editor-title,
+.crumb,
+.tree-label {
+  text-align: start;
 }

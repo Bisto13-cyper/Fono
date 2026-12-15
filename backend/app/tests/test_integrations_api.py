@@ -222,16 +222,18 @@ def test_notion_import_writes_markdown_attachments_and_history(opened: dict, fak
     assert "assets/" in page  # the image was copied in, not left remote
     assert (opened["root"] / "assets").is_dir()
 
-    # Unsupported blocks are reported, not silently dropped.
-    assert body["warnings"] == 2
-    assert {entry["type"] for entry in body["unsupported_blocks"]} == {"table", "child_database"}
+    # A table with no rows and a child database both convert now: nothing the
+    # editor can render is reported as unsupported any more.
+    assert body["warnings"] == 0
+    assert body["unsupported_blocks"] == []
 
     job = client.get(f"/api/integrations/jobs/{body['job_id']}").json()
-    assert job["status"] == "partial"
-    assert job["warnings"] == 2
+    assert job["status"] == "succeeded"
     assert job["direction"] == "import"
     assert job["detail"]["external_id"] == "2f1b3c4d-5e6f-7a8b-9c0d-1e2f3a4b5c6d"
-    assert any(entry["level"] == "warning" for entry in job["logs"])
+    # The job logs the import itself; nothing had to be warned about.
+    assert any(entry["level"] == "info" for entry in job["logs"])
+    assert not any(entry["level"] == "warning" for entry in job["logs"])
 
     mappings = client.get("/api/integrations/mappings").json()["mappings"]
     assert mappings[0]["external_id"] == "2f1b3c4d-5e6f-7a8b-9c0d-1e2f3a4b5c6d"

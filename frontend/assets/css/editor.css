@@ -932,3 +932,190 @@
     color: #e0a3c8;
   }
 }
+
+/* ------------------------------------------------- 0.8: chip, depth, 400px */
+
+.lm-block[data-type="frontmatter"] {
+  margin: 0 0 4px;
+}
+
+.lm-frontmatter {
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  font-size: 12px;
+}
+
+.lm-frontmatter > summary {
+  cursor: pointer;
+  padding: 4px 8px;
+  color: var(--text-muted);
+  list-style: none;
+}
+
+.lm-frontmatter > summary::before {
+  content: "\25B8 ";
+  color: var(--accent);
+}
+
+.lm-frontmatter[open] > summary::before {
+  content: "\25BE ";
+}
+
+.lm-frontmatter-body {
+  font-family: var(--mono);
+  font-size: 12px;
+  white-space: pre-wrap;
+  padding: 6px 10px 8px;
+  color: var(--text-muted);
+  border-top: 1px solid var(--border);
+}
+
+/* Nested list items keep their depth on screen. */
+.lm-block[data-type="bullet"][data-level="1"],
+.lm-block[data-type="ordered"][data-level="1"],
+.lm-block[data-type="todo"][data-level="1"] {
+  margin-left: 22px;
+}
+
+.lm-block[data-type="bullet"][data-level="2"],
+.lm-block[data-type="ordered"][data-level="2"],
+.lm-block[data-type="todo"][data-level="2"] {
+  margin-left: 44px;
+}
+
+.lm-block[data-type="bullet"][data-level="3"],
+.lm-block[data-type="ordered"][data-level="3"],
+.lm-block[data-type="todo"][data-level="3"] {
+  margin-left: 66px;
+}
+
+.lm-block[data-type="bullet"][data-level="4"],
+.lm-block[data-type="ordered"][data-level="4"],
+.lm-block[data-type="todo"][data-level="4"] {
+  margin-left: 88px;
+}
+
+/* Right to left: the marker sits on the other side. */
+.lm-block[dir="rtl"][data-type="bullet"],
+.lm-block[dir="rtl"][data-type="ordered"] {
+  padding-left: 0;
+  padding-right: 1.5em;
+}
+
+.lm-block[dir="rtl"][data-type="bullet"]::before {
+  left: auto;
+  right: 0.35em;
+}
+
+.lm-block[dir="rtl"][data-type="ordered"]::before {
+  left: auto;
+  right: 0;
+}
+
+.lm-block[dir="rtl"][data-type="todo"] {
+  padding-right: 0.2em;
+  padding-left: 0;
+}
+
+.lm-block[dir="rtl"][data-type="quote"] {
+  border-left: 0;
+  border-right: 3px solid var(--accent);
+  padding-left: 0;
+  padding-right: 12px;
+}
+
+/* The slash menu and the block handle. */
+.lm-slash {
+  position: absolute;
+  z-index: 20;
+  min-width: 240px;
+  max-height: 300px;
+  overflow: auto;
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  box-shadow: var(--shadow-2);
+  padding: 4px;
+}
+
+.lm-slash button {
+  display: flex;
+  width: 100%;
+  gap: 8px;
+  align-items: baseline;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.lm-slash button[aria-selected="true"],
+.lm-slash button:hover {
+  background: var(--accent-soft);
+}
+
+.lm-slash .lm-slash-key {
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--text-muted);
+  margin-left: auto;
+}
+
+.lm-handle {
+  position: absolute;
+  z-index: 15;
+  width: 20px;
+  height: 20px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--surface);
+  color: var(--text-muted);
+  font-size: 12px;
+  line-height: 1;
+  cursor: grab;
+  padding: 0;
+}
+
+.lm-handle:hover {
+  color: var(--accent-strong);
+  border-color: var(--accent);
+}
+
+@media (max-width: 460px) {
+  .live-md-surface {
+    padding: 10px 10px 110px;
+    font-size: 15px;
+    overflow-wrap: anywhere;
+  }
+
+  .lm-block[data-type="heading"][data-level="1"] {
+    font-size: 1.5em;
+  }
+
+  .lm-block[data-type="table"] {
+    overflow-x: auto;
+  }
+
+  .lm-toggle > summary {
+    padding: 8px 2px;
+  }
+
+  .lm-toggle .lm-children {
+    padding-left: 10px;
+  }
+
+  .live-md-toolbar {
+    gap: 2px;
+  }
+
+  .live-md-btn {
+    min-width: 36px;
+    min-height: 36px;
+    padding: 0 6px;
+  }
+}

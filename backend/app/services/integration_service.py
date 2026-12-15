@@ -491,7 +491,8 @@ def import_notion_page(
         page = getattr(notion, "resolve_page", notion.get_page)(page_id)
         log(ctx, job_id, "notion", "info", f"Fetched Notion page '{page.title}'.")
         try:
-            blocks = notion.list_blocks(page_id)
+            read_tree = getattr(notion, "list_blocks_tree", notion.list_blocks)
+            blocks = read_tree(page_id)
         except providers.ProviderError as error:
             # A page can be shared while its children are not, and a block type
             # can refuse a children listing. That is not a reason to lose the

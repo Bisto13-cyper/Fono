@@ -118,7 +118,7 @@ for (const [name, source] of CASES) {
 
 // A construct the editor does not understand keeps its text exactly.
 const UNSUPPORTED = [
-  ['nested list', '- parent\n  - child'],
+  ['indented code block', '    indented code'],
   ['html block', '<div class="note">raw html</div>'],
   ['directive', ':::note\nkept as written\n:::'],
   ['html aside', '<aside>\nkept as written\n</aside>'],
@@ -223,19 +223,34 @@ const directions = Array.from(arabicEditor.surface.children).map((block) => ({
   text: block.textContent.slice(0, 24),
 }));
 check(
-  'an Arabic paragraph is laid out right to left',
-  directions[0]?.dir === 'rtl',
+  'an Arabic paragraph lets the browser decide its direction',
+  directions[0]?.dir === 'auto',
   JSON.stringify(directions[0]),
 );
 check(
-  'an English paragraph stays left to right',
-  directions[1]?.dir === null,
+  'an English paragraph is also dir=auto, so it stays left to right',
+  directions[1]?.dir === 'auto',
   JSON.stringify(directions[1]),
 );
 check(
-  'a mostly-English mixed line stays left to right',
-  directions[2]?.dir === null,
+  'a mixed line is dir=auto, so each run keeps its own order',
+  directions[2]?.dir === 'auto',
   JSON.stringify(directions[2]),
+);
+check(
+  'code never gets a direction, so a snippet is not reordered',
+  (() => {
+    const code = createLiveMarkdownEditor({ initial: '```js\nconst x = 1;\n```' });
+    return code.surface.querySelector('[data-type="code"]')?.getAttribute('dir') === null;
+  })(),
+);
+check(
+  'table cells each decide their own direction',
+  (() => {
+    const table = createLiveMarkdownEditor({ initial: '| Place | Cost |\n| --- | --- |\n| الإسكندرية | 400 |' });
+    const cell = table.surface.querySelector('td');
+    return cell?.getAttribute('dir') === 'auto';
+  })(),
 );
 check(
   'the Arabic file still round-trips byte for byte',
@@ -248,7 +263,7 @@ check(
   (() => {
     const heading = createLiveMarkdownEditor({ initial: '## خطة الرحلة' });
     const block = heading.surface.firstElementChild;
-    return block.dataset.type === 'heading' && block.dataset.level === '2' && block.getAttribute('dir') === 'rtl';
+    return block.dataset.type === 'heading' && block.dataset.level === '2' && block.getAttribute('dir') === 'auto';
   })(),
 );
 
@@ -380,6 +395,40 @@ check(
   String(reopened.surface.querySelector('details')?.open),
 );
 dom.window.localStorage.removeItem('fono.toggles.v1');
+
+// ------------------------------------------------------- nested lists, 0.8
+const nestedList = '- one\n  - two\n    - three\n1. first\n  1. second';
+check(
+  'a nested list keeps its depth through a save',
+  roundTrip(nestedList) === nestedList,
+  JSON.stringify(roundTrip(nestedList)),
+);
+const nestedParsed = parseBlocks(nestedList);
+check(
+  'each nested item knows its level',
+  nestedParsed[0].level === 0 &&
+    nestedParsed[1].level === 1 &&
+    nestedParsed[2].level === 2 &&
+    nestedParsed[4].level === 1,
+  JSON.stringify(nestedParsed.map((block) => block.level)),
+);
+
+// The frontmatter is one click away, not a wall of YAML.
+const front = createLiveMarkdownEditor({
+  initial: '---\ntitle: أفكار\nnotion_id: 2f1b3c4d-5e6f-7a8b-9c0d-1e2f3a4b5c6d\n---\n\n# Body',
+});
+const chip = front.surface.querySelector('[data-type="frontmatter"] details');
+check('the frontmatter is collapsed behind a chip', chip && chip.open === false, String(chip?.open));
+check(
+  'the chip names the keys it holds',
+  /title, notion_id/.test(chip?.querySelector('summary')?.textContent || ''),
+  chip?.querySelector('summary')?.textContent,
+);
+check(
+  'the frontmatter still round-trips exactly',
+  front.getValue() === '---\ntitle: أفكار\nnotion_id: 2f1b3c4d-5e6f-7a8b-9c0d-1e2f3a4b5c6d\n---\n\n# Body',
+  JSON.stringify(front.getValue()),
+);
 
 const failed = results.filter((entry) => !entry.ok);
 console.log(`\n${results.length - failed.length}/${results.length} round-trip checks passed`);

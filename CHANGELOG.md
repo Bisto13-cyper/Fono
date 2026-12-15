@@ -4,6 +4,46 @@ All notable changes to Fono are recorded here. This project follows
 [Semantic Versioning](https://semver.org/) loosely: the version moves when a
 phase lands, not on every commit.
 
+## [0.8.0] - 2026-12-15
+
+His imported page still looked wrong: toggles reported as unsupported, the
+frontmatter printed at the top, Arabic punctuation on the wrong side. This
+release fixes the import, the direction model and the frontmatter, and takes the
+block set and the editing surface much closer to Notion.
+
+### Fixed
+
+- **Toggles import.** The converter now walks the block tree (`list_blocks_tree`,
+  which asks for the children of every block that has them, up to four levels and
+  4,000 blocks), so a toggle arrives with its body, and a toggle inside a toggle
+  keeps its own. `notion_unsupported` no longer lists anything the editor can
+  render: paragraph, headings 1-4, all three list kinds, to-do, quote, callout,
+  toggle, code, divider, equation, table with header, image, video, audio, file,
+  pdf, embed, bookmark, link preview, child page, child database, table of
+  contents, columns and synced blocks all convert.
+- **The frontmatter is a chip.** It renders as `Page details · notion_id,
+  notion_url, notion_edited`, collapsed, one click from editable. The page opens
+  on its content.
+- **Direction is decided by the browser, per block.** Every text block, toggle
+  summary, table cell and the page title carry `dir="auto"`, so `أفكار:` puts its
+  colon on the right and an English sentence inside an Arabic page keeps its own
+  order. Code and dividers get no direction at all.
+- **Nested lists** keep their depth: two spaces per level, rendered with an
+  indent, saved back with the same indent.
+- **The phone layout.** At 400 px the editor fits the screen, tables scroll inside
+  their block, the toolbar is fixed and reachable, and the wordmark no longer
+  touches the logo.
+
+### Added
+
+- A slash menu: `/` in an empty block lists Text, Heading 1-3, Bulleted list,
+  Numbered list, To-do, Quote, Callout, Code, Toggle, Table, Divider, Math and
+  Table of contents, filtered as you type, arrow keys and Enter to choose.
+- A block handle that appears beside the block under the pointer and moves it up
+  one place.
+- Callout colours from Notion map to the four callout kinds (red to danger,
+  yellow to warning, green to tip, the rest to note), and the emoji is kept.
+
 ## [0.7.1] - 2026-12-15
 
 The cleanup release: nothing of the user's was touched, but our own test runs

@@ -426,6 +426,32 @@ class NotionProvider:
                 break
         return blocks
 
+    def list_blocks_tree(
+        self, block_id: str, *, max_depth: int = 4, budget: int = 4000
+    ) -> List[dict]:
+        """Every block under a page, with its own children attached.
+
+        Notion returns one level per call and flags `has_children`. A toggle
+        holding a toggle holding a list only arrives whole if each level is
+        asked for, which is why the import used to see a toggle and no body.
+        """
+
+        spent = {"blocks": 0}
+
+        def walk(parent_id: str, depth: int) -> List[dict]:
+            if depth > max_depth or spent["blocks"] >= budget:
+                return []
+            blocks = self.list_blocks(parent_id)
+            for block in blocks:
+                if spent["blocks"] >= budget:
+                    break
+                spent["blocks"] += 1
+                if block.get("has_children"):
+                    block["children"] = walk(str(block.get("id", "")), depth + 1)
+            return blocks
+
+        return walk(block_id, 0)
+
     def download(self, url: str) -> bytes:
         """Fetch an attachment. Notion links are pre-signed and time limited."""
 
