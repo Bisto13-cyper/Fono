@@ -1683,3 +1683,23 @@ dialog::backdrop {
   font-size: 12px;
   color: var(--text-muted);
 }
+
+/* The theme control names the state it is in, so it is wider than an icon
+   button and reads as a small pill next to the Vault chip. */
+.theme-btn {
+  width: auto;
+  min-width: 44px;
+  height: 30px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--text-muted);
+}
+
+.theme-btn:hover {
+  color: var(--text);
+  border-color: var(--border-strong);
+}

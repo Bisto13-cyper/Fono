@@ -131,3 +131,19 @@ def upload_attachment(
         ctx, page_id, file.filename, file.file, name
     )
     return AttachmentOut(**result)
+
+
+@router.get("/{item_id}/versions")
+def list_versions(item_id: str, ctx: VaultContext = Depends(get_ctx)) -> Dict[str, Any]:
+    """Saved versions of this page, newest first. They are files on disk."""
+
+    return content_service.list_versions(ctx, item_id)
+
+
+@router.get("/{item_id}/versions/{name}")
+def read_version(
+    item_id: str, name: str, ctx: VaultContext = Depends(get_ctx)
+) -> Dict[str, Any]:
+    """One saved version, as text."""
+
+    return content_service.read_version(ctx, item_id, name)

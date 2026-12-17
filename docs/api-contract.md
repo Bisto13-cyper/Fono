@@ -793,6 +793,22 @@ a readable `note`. The server caps the result, preferring the most connected pag
 and always including the focused page and its neighbours, because a few thousand
 nodes cannot be drawn usefully at once.
 
+## 14b. Page versions
+
+`GET /api/files/{item_id}/versions`
+
+Lists the versions kept for a page, newest first. Each entry is
+`{name, saved_at, size_bytes}`; `saved_at` is parsed from the file name
+(`YYYYmmddTHHMMSS` in UTC) so the list needs no index or database. The history
+lives on disk at `<Vault>/.fono/versions/<item_id>/`, capped at the newest 50 per
+page.
+
+`GET /api/files/{item_id}/versions/{name}`
+
+Returns `{name, saved_at, size_bytes, content}` for one kept version. A `name`
+containing `/`, `\` or starting with `.` is refused with `400
+invalid_version` before any path is built; a missing version is `404`.
+
 ## Reserved for later phases
 
 These appear in the specification but are **not** implemented in Phase 1, so the

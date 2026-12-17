@@ -990,11 +990,13 @@ export function createLiveMarkdownEditor({
 
   function snapshot() {
     const text = value();
+    const before = lastSnapshot;
     if (text !== lastSnapshot) {
       undoStack.push(lastSnapshot);
       if (undoStack.length > 100) undoStack.shift();
       redoStack.length = 0;
       lastSnapshot = text;
+      if (before !== text) persistUndo();
     }
     return text;
   }
@@ -1012,6 +1014,7 @@ export function createLiveMarkdownEditor({
     redoStack.push(value());
     lastSnapshot = undoStack.pop();
     setValue(lastSnapshot, { keepHistory: true });
+    persistUndo();
     if (onChange) onChange(lastSnapshot);
   }
 
@@ -1020,6 +1023,7 @@ export function createLiveMarkdownEditor({
     undoStack.push(value());
     lastSnapshot = redoStack.pop();
     setValue(lastSnapshot, { keepHistory: true });
+    persistUndo();
     if (onChange) onChange(lastSnapshot);
   }
 
@@ -1037,6 +1041,19 @@ export function createLiveMarkdownEditor({
   }
 
   /* ---- caret -------------------------------------------------------- */
+  /** The table cell the caret sits in, or null when it is outside a table. */
+  function cellUnderCaret(block) {
+    const selection = window.getSelection();
+    if (!selection || !selection.rangeCount) return null;
+    let node = selection.anchorNode;
+    if (node && node.nodeType === Node.TEXT_NODE) node = node.parentElement;
+    while (node && node !== block) {
+      if (node.nodeType === Node.ELEMENT_NODE && (node.tagName === 'TD' || node.tagName === 'TH')) return node;
+      node = node.parentElement;
+    }
+    return null;
+  }
+
   function currentBlock() {
     const selection = window.getSelection();
     if (!selection || !selection.rangeCount) return surface.lastElementChild;
@@ -1119,6 +1136,51 @@ export function createLiveMarkdownEditor({
 
   surface.addEventListener('keydown', (event) => {
     const meta = event.metaKey || event.ctrlKey;
+
+    // Notion's own keys, where Notion has them.
+    if (meta && event.altKey && /^[0-3]$/.test(event.key)) {
+      event.preventDefault();
+      const block = currentBlock();
+      if (block) {
+        if (event.key === '0') {
+          retype(block, 'paragraph');
+        } else {
+          retype(block, 'heading', { level: Number(event.key) });
+        }
+        snapshot();
+        if (onChange) onChange(value());
+      }
+      return;
+    }
+    if (meta && event.shiftKey && ['7', '8', '9', 'Q', 'K', 'M'].includes(event.key.toUpperCase())) {
+      const key = event.key.toUpperCase();
+      const block = currentBlock();
+      if (block && (key === '7' || key === '8' || key === '9' || key === 'Q')) {
+        event.preventDefault();
+        retype(
+          block,
+          key === '7' ? 'ordered' : key === '8' ? 'bullet' : key === '9' ? 'todo' : 'quote',
+        );
+        snapshot();
+        if (onChange) onChange(value());
+        return;
+      }
+      if (key === 'K') {
+        event.preventDefault();
+        wrapSelection('[]');
+        return;
+      }
+    }
+    if (meta && event.key.toLowerCase() === 'f') {
+      event.preventDefault();
+      openFind();
+      return;
+    }
+    if (meta && event.key.toLowerCase() === 'e') {
+      event.preventDefault();
+      wrapSelection('`');
+      return;
+    }
     if (slash) {
       if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
         event.preventDefault();
@@ -1173,6 +1235,43 @@ export function createLiveMarkdownEditor({
       event.preventDefault();
       wrapSelection('*');
       return;
+    }
+    if (event.key === 'Tab') {
+      const block = currentBlock();
+      if (block && block.dataset.type === 'table') {
+        // Move between cells; a Tab in the last cell adds a row.
+        const cells = Array.from(block.querySelectorAll('th, td'));
+        const index = cells.indexOf(cellUnderCaret(block));
+        event.preventDefault();
+        if (index === -1 || (index === cells.length - 1 && !event.shiftKey)) {
+          const body = block.querySelector('tbody');
+          const width = block.querySelectorAll('tr')[0].children.length;
+          const row = document.createElement('tr');
+          for (let column = 0; column < width; column += 1) {
+            const cell = document.createElement('td');
+            cell.textContent = '';
+            row.append(cell);
+          }
+          body.append(row);
+          placeCaret(row.children[0], true);
+        } else {
+          const next = event.shiftKey ? cells[Math.max(0, index - 1)] : cells[index + 1] || cells[0];
+          placeCaret(next, true);
+        }
+        snapshot();
+        if (onChange) onChange(value());
+        return;
+      }
+      if (block && ['bullet', 'ordered', 'todo'].includes(block.dataset.type)) {
+        // Tab indents one level, Shift+Tab lifts one: the way a list behaves.
+        event.preventDefault();
+        const level = Math.max(0, Math.min(5, Number(block.dataset.level || 0) + (event.shiftKey ? -1 : 1)));
+        block.dataset.level = String(level);
+        if (!level) delete block.dataset.level;
+        snapshot();
+        if (onChange) onChange(value());
+        return;
+      }
     }
     if (event.key === 'Enter' && !event.shiftKey) {
       const block = currentBlock();
@@ -1283,6 +1382,218 @@ export function createLiveMarkdownEditor({
   }
 
   /* ---- paste -------------------------------------------------------- */
+
+  /* ---- HTML on the clipboard to Markdown --------------------------- */
+  function htmlToBlocks(html) {
+    const box = document.createElement('div');
+    box.innerHTML = html;
+    const blocks = [];
+
+    const inlineOf = (node) => {
+      let out = '';
+      node.childNodes.forEach((child) => {
+        if (child.nodeType === Node.TEXT_NODE) {
+          out += child.nodeValue.replace(/\s+/g, ' ');
+          return;
+        }
+        if (child.nodeType !== Node.ELEMENT_NODE) return;
+        const tag = child.tagName.toLowerCase();
+        const inner = inlineOf(child);
+        if (tag === 'strong' || tag === 'b') out += `**${inner}**`;
+        else if (tag === 'em' || tag === 'i') out += `*${inner}*`;
+        else if (tag === 'del' || tag === 's' || tag === 'strike') out += `~~${inner}~~`;
+        else if (tag === 'code') out += `\`${inner}\``;
+        else if (tag === 'a' && child.getAttribute('href')) out += `[${inner}](${child.getAttribute('href')})`;
+        else if (tag === 'br') out += '\n';
+        else out += inner;
+      });
+      return out;
+    };
+
+    const walk = (node) => {
+      node.childNodes.forEach((child) => {
+        if (child.nodeType === Node.TEXT_NODE) {
+          const text = child.nodeValue.replace(/\s+/g, ' ').trim();
+          if (text) blocks.push({ type: 'paragraph', text });
+          return;
+        }
+        if (child.nodeType !== Node.ELEMENT_NODE) return;
+        const tag = child.tagName.toLowerCase();
+        if (tag === 'h1' || tag === 'h2' || tag === 'h3') {
+          blocks.push({ type: 'heading', level: Number(tag[1]), text: inlineOf(child).trim() });
+        } else if (tag === 'p' || tag === 'div' || tag === 'section') {
+          const text = inlineOf(child).trim();
+          if (text) blocks.push({ type: 'paragraph', text });
+          walk(child);
+        } else if (tag === 'ul' || tag === 'ol') {
+          Array.from(child.children).forEach((li) => {
+            if (li.tagName.toLowerCase() !== 'li') return;
+            const text = inlineOf(li).trim();
+            const nested = li.querySelector('ul, ol');
+            if (nested) nested.remove();
+            blocks.push({
+              type: tag === 'ol' ? 'ordered' : 'bullet',
+              text: inlineOf(li).trim() || text,
+              level: 0,
+            });
+          });
+        } else if (tag === 'blockquote') {
+          blocks.push({ type: 'quote', text: inlineOf(child).trim() });
+        } else if (tag === 'pre') {
+          blocks.push({ type: 'code', language: '', text: child.textContent.replace(/\n$/, '') });
+        } else if (tag === 'table') {
+          const rows = Array.from(child.querySelectorAll('tr')).map((row) =>
+            Array.from(row.querySelectorAll('th, td')).map((cell) => inlineOf(cell).trim()),
+          );
+          if (rows.length) {
+            blocks.push({ type: 'table', header: rows[0], align: [], rows: rows.slice(1) });
+          }
+        } else if (tag === 'hr') {
+          blocks.push({ type: 'divider' });
+        } else if (tag === 'img') {
+          blocks.push({ type: 'image', alt: child.getAttribute('alt') || '', src: child.getAttribute('src') || '' });
+        } else {
+          walk(child);
+        }
+      });
+    };
+
+    walk(box);
+    return blocks;
+  }
+
+  /* ---- find and replace -------------------------------------------- */
+  let findBar = null;
+
+  function findMatches(query) {
+    if (!query) return [];
+    const text = value();
+    const matches = [];
+    const lowered = text.toLowerCase();
+    const needle = query.toLowerCase();
+    let index = lowered.indexOf(needle);
+    while (index !== -1) {
+      matches.push(index);
+      index = lowered.indexOf(needle, index + needle.length);
+    }
+    return matches;
+  }
+
+  function openFind() {
+    if (findBar) {
+      findBar.querySelector('input').focus();
+      return;
+    }
+    findBar = document.createElement('div');
+    findBar.className = 'lm-find';
+    findBar.innerHTML = `
+      <input type="search" placeholder="Find in page" aria-label="Find in page" />
+      <input type="text" placeholder="Replace with" aria-label="Replace with" />
+      <span class="lm-find-count" aria-live="polite">0</span>
+      <button type="button" data-act="next">Next</button>
+      <button type="button" data-act="replace">Replace</button>
+      <button type="button" data-act="all">Replace all</button>
+      <button type="button" data-act="close" aria-label="Close find">×</button>
+    `;
+    const [findInput, replaceInput] = findBar.querySelectorAll('input');
+    const count = findBar.querySelector('.lm-find-count');
+
+    const refresh = () => {
+      const total = findMatches(findInput.value).length;
+      count.textContent = `${total}`;
+      count.dataset.empty = total ? 'false' : 'true';
+    };
+
+    const replaceOne = () => {
+      const query = findInput.value;
+      if (!query) return;
+      const text = value();
+      const at = text.toLowerCase().indexOf(query.toLowerCase());
+      if (at === -1) return;
+      const next = text.slice(0, at) + replaceInput.value + text.slice(at + query.length);
+      setValue(next);
+      emit();
+      refresh();
+    };
+
+    const replaceAll = () => {
+      const query = findInput.value;
+      if (!query) return;
+      const text = value();
+      const pattern = new RegExp(query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi');
+      const next = text.replace(pattern, replaceInput.value);
+      if (next !== text) {
+        setValue(next);
+        emit();
+      }
+      refresh();
+    };
+
+    findBar.addEventListener('click', (event) => {
+      const action = event.target.closest('[data-act]')?.dataset.act;
+      if (!action) return;
+      event.preventDefault();
+      if (action === 'next') {
+        const matches = findMatches(findInput.value);
+        if (!matches.length) return;
+        // Scroll the first block that holds a match into view.
+        const needle = findInput.value.toLowerCase();
+        const block = Array.from(surface.children).find((element) =>
+          element.textContent.toLowerCase().includes(needle),
+        );
+        block?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      } else if (action === 'replace') replaceOne();
+      else if (action === 'all') replaceAll();
+      else if (action === 'close') closeFind();
+    });
+    findInput.addEventListener('input', refresh);
+    findBar.addEventListener('keydown', (event) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        closeFind();
+      }
+    });
+    root.insertBefore(findBar, surface);
+    findInput.focus();
+  }
+
+  function closeFind() {
+    if (findBar) {
+      findBar.remove();
+      findBar = null;
+      surface.focus();
+    }
+  }
+
+  /* ---- undo that survives a reload --------------------------------- */
+  function storageKeyForUndo() {
+    return `fono.undo.${window.location.pathname}.${surface.dataset.pageKey || 'page'}`;
+  }
+
+  function persistUndo() {
+    try {
+      window.sessionStorage.setItem(
+        storageKeyForUndo(),
+        JSON.stringify({ undo: undoStack.slice(-40), redo: redoStack.slice(-20), last: lastSnapshot }),
+      );
+    } catch {
+      /* a blocked storage only means the history is this session's */
+    }
+  }
+
+  function restoreUndo() {
+    try {
+      const raw = window.sessionStorage.getItem(storageKeyForUndo());
+      if (!raw) return;
+      const saved = JSON.parse(raw);
+      if (Array.isArray(saved.undo)) undoStack.push(...saved.undo);
+      if (Array.isArray(saved.redo)) redoStack.push(...saved.redo);
+      if (typeof saved.last === 'string') lastSnapshot = saved.last;
+    } catch {
+      /* ignore a corrupt entry */
+    }
+  }
+
   /* ---- the slash menu ---------------------------------------------- */
   const SLASH_ITEMS = [
     { type: 'paragraph', label: 'Text', key: 'plain' },
@@ -1428,10 +1739,37 @@ export function createLiveMarkdownEditor({
   });
 
   surface.addEventListener('paste', (event) => {
+    const html = event.clipboardData?.getData('text/html');
     const text = event.clipboardData?.getData('text/plain');
-    if (text == null) return;
+    if (text == null && html == null) return;
     event.preventDefault();
-    const normalized = text.replace(/\r\n?/g, '\n').replace(/\u00a0/g, ' ');
+
+    // A web page on the clipboard brings its structure, never its styling: the
+    // HTML is read for headings, lists, tables, quotes and code, and everything
+    // else is dropped.
+    if (html && /<(h[1-3]|ul|ol|table|blockquote|pre|hr)\b/i.test(html)) {
+      const blocks = htmlToBlocks(html);
+      if (blocks.length) {
+        const block = currentBlock();
+        const anchor = block || surface.lastElementChild;
+        const target = anchor && !blockText(anchor).trim() ? anchor : blockElement('paragraph');
+        if (target !== anchor) anchor?.after(target);
+        const [first, ...rest] = blocks;
+        fillBlock(target, first);
+        let cursor = target;
+        rest.forEach((entry) => {
+          const element = renderBlock(entry);
+          cursor.after(element);
+          cursor = element;
+        });
+        placeCaret(cursor, false);
+        snapshot();
+        if (onChange) onChange(value());
+        return;
+      }
+    }
+
+    const normalized = String(text ?? '').replace(/\r\n?/g, '\n').replace(/\u00a0/g, ' ');
     document.execCommand('insertText', false, normalized);
     emit();
   });
@@ -1539,6 +1877,7 @@ export function createLiveMarkdownEditor({
   }
 
   setValue(initial);
+  restoreUndo();
 
   return {
     element: root,

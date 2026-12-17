@@ -4,8 +4,7 @@ A local-first knowledge workspace. Your notes, tables and attachments stay as
 ordinary files in one folder you choose. Fono indexes that folder and gives you
 a fast, safe file manager and (from Phase 2) editors on top of it.
 
-The Arabic README is the primary one: [`README.md`](README.md). This file is the
-English version of the same instructions.
+This package ships the English README only.
 
 ## The live Markdown editor (0.6.0)
 
@@ -29,6 +28,29 @@ goes through the version check and the atomic replace.
   stays visible as its Markdown text and is written back unchanged.
 - Arabic is laid out right to left per block, English left to right, and the file
   text does not change.
+
+## Editing depth and page history (0.9.0)
+
+- **History.** Every save keeps the text it replaces, as a plain file under
+  `<Vault>/.fono/versions/<page id>/`, newest 50 per page. The **History** button
+  in the page header lists them with time and size, previews one, and puts it
+  back with a save. No account, no server: the history travels with the folder.
+- **Find and replace.** `Ctrl/Cmd+F` opens a bar with the match count, Next,
+  Replace and Replace all; `Esc` closes it.
+- **Paste from the web** keeps headings, lists, tables, quotes and code as blocks
+  and drops the styling.
+- **Notion keys.** `Ctrl/Cmd+Alt+0-3` paragraph and headings,
+  `Ctrl/Cmd+Shift+7/8/9/Q` ordered list, bullet, to-do, quote, `Ctrl/Cmd+K` link,
+  `Ctrl/Cmd+E` inline code.
+- **Tab** moves between table cells and adds a row from the last cell; in a list
+  it indents one level and `Shift+Tab` lifts it.
+- Undo survives a reload of the page.
+
+## The look (0.9.0)
+
+Fono opens dark, in the palette taken from its own logo, whatever the operating
+system is set to. The pill in the header switches between Dark, Light and System
+(follow the machine); the choice is remembered in the browser.
 
 ## Running Fono locally (0.5.0)
 

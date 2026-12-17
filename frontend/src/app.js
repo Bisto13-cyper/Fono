@@ -65,6 +65,7 @@ const els = {
   searchHost: document.getElementById('topbar-search'),
   searchFilters: document.getElementById('search-filters'),
   searchToggle: document.getElementById('search-toggle'),
+  themeToggle: document.getElementById('theme-toggle'),
   favorites: document.getElementById('favorites-list'),
   recent: document.getElementById('recent-list'),
   tags: document.getElementById('tags-list'),
@@ -1347,6 +1348,7 @@ function bindStaticHandlers() {
   els.searchToggle.addEventListener('click', () => {
     searchBar.focus();
   });
+  setupTheme();
   document.addEventListener('keydown', (event) => {
     if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
       event.preventDefault();
@@ -1379,6 +1381,52 @@ function bindStaticHandlers() {
     setState({ selectionId: item.id });
     if (event.key === 'Delete') handleDelete();
     else handleRename();
+  });
+}
+
+/* ---- theme ---------------------------------------------------------- */
+
+const THEME_ORDER = ['dark', 'light', 'auto'];
+const THEME_LABEL = { dark: 'Dark', light: 'Light', auto: 'System' };
+
+function readThemeChoice() {
+  try {
+    return localStorage.getItem('fono.theme') || 'dark';
+  } catch (error) {
+    return 'dark';
+  }
+}
+
+function resolveTheme(choice) {
+  if (choice !== 'auto') return choice;
+  return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+}
+
+function applyTheme(choice) {
+  const resolved = resolveTheme(choice);
+  document.documentElement.dataset.theme = resolved === 'light' ? 'light' : 'dark';
+  if (!els.themeToggle) return;
+  els.themeToggle.textContent = THEME_LABEL[choice] || 'Dark';
+  els.themeToggle.setAttribute(
+    'aria-label',
+    `Theme: ${(THEME_LABEL[choice] || 'Dark').toLowerCase()}. Click to change.`,
+  );
+  els.themeToggle.dataset.choice = choice;
+}
+
+function setupTheme() {
+  if (!els.themeToggle) return;
+  applyTheme(readThemeChoice());
+  els.themeToggle.addEventListener('click', () => {
+    const current = els.themeToggle.dataset.choice || 'dark';
+    const next = THEME_ORDER[(THEME_ORDER.indexOf(current) + 1) % THEME_ORDER.length];
+    try {
+      localStorage.setItem('fono.theme', next);
+    } catch (error) { /* storage off: the choice lasts this session only */ }
+    applyTheme(next);
+  });
+  window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {
+    if (readThemeChoice() === 'auto') applyTheme('auto');
   });
 }
 

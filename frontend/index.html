@@ -3,10 +3,23 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-  <meta name="color-scheme" content="light dark" />
+  <meta name="color-scheme" content="dark light" />
   <title>Fono</title>
   <meta name="description" content="Fono - a local-first knowledge workspace over ordinary files." />
   <link rel="icon" href="assets/icons/favicon.svg" type="image/svg+xml" />
+  <script>
+    /* Fono ships dark. The header control switches to light, or to following
+       the system. This runs before the stylesheets paint, so the first frame is
+       already the right one. */
+    (function () {
+      var choice = 'dark';
+      try { choice = localStorage.getItem('fono.theme') || 'dark'; } catch (error) { /* storage off */ }
+      if (choice === 'auto') {
+        choice = window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+      }
+      document.documentElement.dataset.theme = choice === 'light' ? 'light' : 'dark';
+    })();
+  </script>
   <link rel="stylesheet" href="assets/css/base.css" />
   <link rel="stylesheet" href="assets/css/layout.css" />
   <link rel="stylesheet" href="assets/css/components.css" />
@@ -29,6 +42,7 @@
         <button class="icon-btn" id="search-toggle" type="button" aria-label="Search this Vault" aria-controls="topbar-search">
           <span class="icon-search" aria-hidden="true"></span>
         </button>
+        <button class="icon-btn theme-btn" id="theme-toggle" type="button" aria-label="Theme: dark" title="Theme: dark, following the system, or light">Dark</button>
         <span class="vault-chip" id="vault-chip" title="Current Vault"></span>
       </div>
     </header>

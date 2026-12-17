@@ -434,3 +434,35 @@ result line names the saved path and size. The file is chosen from a picker fed
 by the Vault, because asking for a "local CSV item id" asked the user to know an
 internal identifier.
 
+
+## History is files on disk inside the Vault
+
+A page's earlier text is kept as ordinary files under `.fono/versions/<item_id>/`,
+named `<UTCstamp>-<sha8>.md`. No database table, no index, no sidecar format.
+Three reasons: the history travels with the Vault when it is copied or synced, it
+can be read with `ls` and `cat` when Fono is not running, and a corrupted index
+cannot lose it. The cost is that a Vault with 50 versions of a large page is
+larger on disk; the cap keeps that bounded, and `.fono` is already excluded from
+search, the file tree and the graph.
+
+A read-only Vault must still save, so a failed snapshot is swallowed rather than
+turning a save into an error. The page keeps working; it just has no new history.
+
+## Dark is the shipped default, and the theme is his to switch
+
+The palette was always his: the logo's indigo, darkened. What was left to the
+operating system was which of the two schemes a browser got, and that meant a
+light-mode browser produced a white Fono, which is not what he asked for.
+
+So the app now ships dark. `index.html` runs a six-line script before the
+stylesheets paint: it reads `localStorage['fono.theme']`, resolves `auto`
+through `prefers-color-scheme`, and sets `data-theme` on the root. `base.css`
+keys the dark tokens on `:root[data-theme="dark"]` instead of a media query, so
+there is exactly one palette definition per scheme and no flash of the wrong
+one. The header pill cycles Dark, Light, System; System follows the machine and
+keeps following it if the machine changes while the app is open.
+
+This overrides the operating system on purpose. The cost is that someone who
+wants light everywhere has to click once; the benefit is that Fono always opens
+the way it was designed, and the click is right there in the header rather than
+buried in a settings screen that does not exist yet.

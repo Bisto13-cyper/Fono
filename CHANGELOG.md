@@ -4,6 +4,51 @@ All notable changes to Fono are recorded here. This project follows
 [Semantic Versioning](https://semver.org/) loosely: the version moves when a
 phase lands, not on every commit.
 
+## [0.9.0] - 2026-12-17
+
+Two things this time. The editor got the depth that makes it usable for real
+writing instead of demo text: find and replace, paste that keeps structure, the
+Notion keys, lists and tables that behave, undo that survives a reload. And one
+new idea that only a local editor can offer: every save keeps the text it
+replaced, as a plain file inside the Vault, so a page has a history with no
+account, no server and no upload.
+
+### Added
+
+- **Version history.** `write_content` copies the bytes it is about to replace
+  into `<Vault>/.fono/versions/<item_id>/<UTCstamp>-<sha8><ext>` before the
+  atomic replace, keeps the newest 50 per page, and swallows a write error so a
+  read-only Vault still saves. Two routes read it back: `GET
+  /api/files/{item_id}/versions` and `GET /api/files/{item_id}/versions/{name}`.
+  The editor header has a **History** button: it lists the kept versions with
+  time and size, previews one, and puts it back with a save.
+- **Find and replace in the page.** `Ctrl/Cmd+F` opens a bar with the match
+  count, Next, Replace and Replace all. `Esc` closes it.
+- **Paste keeps structure.** The clipboard's `text/html` is read when it holds
+  headings, lists, tables, quotes or code, so a pasted section arrives as blocks
+  rather than one paragraph of joined lines. Styling is dropped.
+- **Notion keyboard shortcuts.** `Ctrl/Cmd+Alt+0-3` for paragraph and headings,
+  `Ctrl/Cmd+Shift+7/8/9/Q` for ordered list, bullet, to-do and quote,
+  `Ctrl/Cmd+K` for a link, `Ctrl/Cmd+E` for inline code.
+- **Tab inside a table** moves to the next cell and adds a row from the last
+  cell; **Tab in a list** indents one level and `Shift+Tab` lifts it.
+- **Undo survives a reload.** The undo stack is mirrored into `sessionStorage`
+  per page and restored when the page reopens.
+
+- **The theme is a choice, and it ships dark.** Until now the app took whatever
+  the operating system reported, so a browser in light mode got a white app. The
+  palette is his: the logo's indigo pulled darker. Dark is now the shipped
+  default regardless of the system, and a small **Dark / Light / System** pill in
+  the header switches it; the choice is kept in `localStorage['fono.theme']` and
+  applied by an inline script before the first paint, so there is no flash of the
+  wrong theme.
+
+### Fixed
+
+- Tab in a table appended a row on every press when the caret was in a cell,
+  because the code looked at `document.activeElement`, which is the editing
+  surface and never the cell. It now follows the selection into the cell.
+
 ## [0.8.0] - 2026-12-15
 
 His imported page still looked wrong: toggles reported as unsupported, the

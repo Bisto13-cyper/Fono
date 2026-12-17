@@ -276,6 +276,15 @@ export class EditorPanel {
     banner.dataset.role = 'banner';
     banner.hidden = true;
 
+    // History: every save kept the text it replaced, as a file in the Vault.
+    const historyButton = document.createElement('button');
+    historyButton.type = 'button';
+    historyButton.className = 'btn btn-ghost';
+    historyButton.dataset.role = 'history-button';
+    historyButton.textContent = 'History';
+    historyButton.setAttribute('aria-expanded', 'false');
+    historyButton.addEventListener('click', () => this.toggleHistory());
+
     const panelButton = document.createElement('button');
     panelButton.type = 'button';
     panelButton.className = 'btn btn-ghost';
@@ -283,6 +292,7 @@ export class EditorPanel {
     panelButton.setAttribute('aria-expanded', this.panelOpen ? 'true' : 'false');
     panelButton.addEventListener('click', () => this.togglePanel());
     actions.prepend(panelButton);
+    actions.prepend(historyButton);
 
     const body = document.createElement('div');
     body.className = 'editor-body';
@@ -294,9 +304,15 @@ export class EditorPanel {
     panel.setAttribute('aria-label', 'Page details');
     panel.hidden = !this.panelOpen;
 
+    const history = document.createElement('aside');
+    history.className = 'history-panel';
+    history.dataset.role = 'history-panel';
+    history.setAttribute('aria-label', 'Version history');
+    history.hidden = true;
+
     const split = document.createElement('div');
     split.className = 'editor-split';
-    split.append(body, panel);
+    split.append(body, history, panel);
 
     shell.append(header, banner, split);
     this.host.append(shell);
@@ -500,6 +516,107 @@ export class EditorPanel {
   }
 
   // -- page details ------------------------------------------------------
+  /** Put an earlier version back into the editor and save it. */
+  async restoreVersion(content) {
+    if (!this.editor) return null;
+    if (this.editor.setValue) this.editor.setValue(content);
+    this.dirty = true;
+    const result = await this.save({ force: false });
+    return result;
+  }
+
+  /** Open or close the history panel, loading the versions each time. */
+  async toggleHistory() {
+    const scope = this.els?.shell || this.host;
+    const panel = scope?.querySelector('[data-role="history-panel"]');
+    const button = scope?.querySelector('[data-role="history-button"]');
+    if (!panel) return;
+    const open = panel.hidden;
+    panel.hidden = !open;
+    button?.setAttribute('aria-expanded', open ? 'true' : 'false');
+    if (!open) return;
+    panel.textContent = 'Loading…';
+    let body;
+    try {
+      body = await api.listVersions(this.item.id);
+    } catch (error) {
+      panel.textContent = error.message;
+      return;
+    }
+    const versions = body.versions || [];
+    panel.textContent = '';
+
+    const title = document.createElement('h3');
+    title.className = 'history-title';
+    title.textContent = 'History';
+    const note = document.createElement('p');
+    note.className = 'history-note';
+    note.textContent = versions.length
+      ? `${versions.length} saved version(s), kept as files in .fono/versions. Click one to see it.`
+      : 'No earlier version yet. The next save keeps the text it replaces.';
+    panel.append(title, note);
+
+    const list = document.createElement('div');
+    list.className = 'history-list';
+    versions.forEach((version) => {
+      const row = document.createElement('button');
+      row.type = 'button';
+      row.className = 'history-row';
+      row.dataset.name = version.name;
+      const when = document.createElement('span');
+      when.className = 'history-when';
+      const stamp = version.saved_at || '';
+      when.textContent = stamp.length >= 15
+        ? `${stamp.slice(0, 4)}-${stamp.slice(4, 6)}-${stamp.slice(6, 8)} ${stamp.slice(9, 11)}:${stamp.slice(11, 13)}:${stamp.slice(13, 15)}`
+        : stamp;
+      const size = document.createElement('span');
+      size.className = 'history-size';
+      size.textContent = version.size_bytes < 1024
+        ? `${version.size_bytes} B`
+        : `${Math.round(version.size_bytes / 1024)} KB`;
+      row.append(when, size);
+      row.addEventListener('click', () => this.previewVersion(version.name, list, panel));
+      list.append(row);
+    });
+    panel.append(list);
+  }
+
+  async previewVersion(name, list, panel) {
+    let body;
+    try {
+      body = await api.readVersion(this.item.id, name);
+    } catch (error) {
+      return;
+    }
+    list.querySelectorAll('.history-row').forEach((row) => {
+      row.classList.toggle('is-chosen', row.dataset.name === name);
+    });
+    let preview = panel.querySelector('.history-preview');
+    if (!preview) {
+      preview = document.createElement('div');
+      preview.className = 'history-preview';
+      panel.append(preview);
+    }
+    preview.textContent = '';
+    const text = document.createElement('pre');
+    text.className = 'history-text';
+    text.textContent = body.content.slice(0, 4000);
+    const actions = document.createElement('div');
+    actions.className = 'history-actions';
+    const restore = document.createElement('button');
+    restore.type = 'button';
+    restore.className = 'btn btn-primary';
+    restore.textContent = 'Restore this version';
+    restore.addEventListener('click', async () => {
+      restore.disabled = true;
+      restore.textContent = 'Restoring…';
+      const saved = await this.restoreVersion(body.content);
+      restore.textContent = saved ? 'Restored' : 'Could not restore';
+    });
+    actions.append(restore);
+    preview.append(text, actions);
+  }
+
   togglePanel() {
     this.panelOpen = !this.panelOpen;
     if (!this.els) return;

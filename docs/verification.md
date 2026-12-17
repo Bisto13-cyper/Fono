@@ -965,3 +965,60 @@ and no direction on code.
   Ctrl/Cmd+B/I/Z/S, the slash menu. Notion's own block-level shortcuts (Ctrl+Alt+1
   for a heading, for example) are not wired.
 
+
+## 13. Phase 0.9 verification: history, find, paste, keys
+
+### 13.1 Backend
+
+`backend/app/tests/test_versions_api.py`, four tests through the real routes and
+a temporary Vault: each save keeps the text it replaced; the history is plain
+files under `.fono/versions`; a backslash in the version name is `400
+invalid_version`; a version that does not exist is `404`.
+
+Full suite: **273 passed in 26.60s**.
+
+### 13.2 The editor, in real Chrome
+
+`/tmp/domtest/shot9.mjs` starts the real server on a temporary Vault, opens a
+page and drives Chrome: **10/10 checks**.
+
+- `Ctrl+F` opens the find bar and counts the match (`1`).
+- Replace swaps the word in the page.
+- `Ctrl+Alt+2` turns the block into a heading 2 (`data-type=heading`,
+  `data-level=2`).
+- Tab indents a list item (`data-level=1`).
+- Three Tabs inside a table land on the last cell and add exactly one row
+  (`tr` count 2 → 3).
+- A pasted `<h2>` becomes a heading block and a pasted `<ul>` becomes list items
+  (`alpha`, `beta`).
+- The History panel lists the kept version, the preview shows the earlier
+  Markdown, and Restore writes it back to the file (read back through the API).
+
+### 13.3 Round trip
+
+`scripts/test_live_markdown.mjs`: **82/82** checks, unchanged by this phase.
+
+### 13.4 What I looked at
+
+`shot9-editor.png` (1440x900): headings, an indented bullet, the pasted heading
+and list, the toolbar and the page panel. `shot9-history.png`: the History panel
+with two versions, sizes and the preview with Restore. Both inspected; the
+version rows first printed `1 KB` for a 93-byte page, which is now `93 B`.
+
+### 13.5 The theme, with no media emulation
+
+`/tmp/domtest/theme.mjs`, 9/9 checks, on a browser that reports nothing:
+
+- a plain page load gives `data-theme="dark"`, `--bg: #070a16`,
+  `body` background `rgb(7, 10, 22)`, header `rgb(12, 17, 36)`
+- the header pill reads `Dark`
+- one click gives `rgb(244, 246, 251)` and the pill reads `Light`
+- System with the browser reporting dark gives dark; reporting light gives light
+- the choice survives a reload (`localStorage['fono.theme'] === 'dark'`)
+- the same at 400x860
+
+The live editor suite from Phase 6 was re-run after the change: **26/26**.
+
+`shot9-dark-desktop.png` and `shot9-dark-phone.png` are that state, inspected:
+dark header, dark page, dark sidebar, and the pill visible next to the Vault
+chip at both widths.

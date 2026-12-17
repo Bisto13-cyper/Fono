@@ -76,6 +76,9 @@ export const api = {
   saveContent: (id, payload) =>
     request(`/files/${encodeURIComponent(id)}/content`, { method: 'PUT', body: payload }),
   getVersion: (id) => request(`/files/${encodeURIComponent(id)}/version`),
+  listVersions: (id) => request(`/files/${encodeURIComponent(id)}/versions`),
+  readVersion: (id, name) =>
+    request(`/files/${encodeURIComponent(id)}/versions/${encodeURIComponent(name)}`),
   uploadAttachment: async (pageId, file, name) => {
     const form = new FormData();
     form.append('page_id', pageId);

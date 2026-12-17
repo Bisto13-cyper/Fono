@@ -45,32 +45,34 @@
   --wordmark-b: #2b36c9;
   --wordmark-c: #8f9aff;
   --wordmark-glow: rgba(90, 102, 224, 0.45);
+  color-scheme: light;
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --bg: #070a16;
-    --surface: #0c1124;
-    --surface-2: #131a33;
-    --border: #1f2846;
-    --border-strong: #2d3862;
-    --text: #e8ebf7;
-    --text-muted: #a6aecb;
-    --accent: #6b76ea;
-    --accent-strong: #9aa3ff;
-    --accent-soft: #161f45;
-    --danger: #f08b8b;
-    --danger-soft: #3a1f2a;
-    --warn: #e0b071;
-    --warn-soft: #33281a;
-    --focus: #8b95f2;
-    --shadow-1: 0 1px 2px rgba(0, 0, 0, 0.45);
-    --shadow-2: 0 12px 34px rgba(0, 0, 0, 0.6);
-    --wordmark-a: #aeb6ff;
-    --wordmark-b: #4d5aef;
-    --wordmark-c: #e6e9ff;
-    --wordmark-glow: rgba(122, 133, 255, 0.55);
-  }
+/* Dark is the shipped default; the theme control in the header switches to
+   light or back to following the system. The attribute is set before paint. */
+:root[data-theme="dark"] {
+  --bg: #070a16;
+  --surface: #0c1124;
+  --surface-2: #131a33;
+  --border: #1f2846;
+  --border-strong: #2d3862;
+  --text: #e8ebf7;
+  --text-muted: #a6aecb;
+  --accent: #6b76ea;
+  --accent-strong: #9aa3ff;
+  --accent-soft: #161f45;
+  --danger: #f08b8b;
+  --danger-soft: #3a1f2a;
+  --warn: #e0b071;
+  --warn-soft: #33281a;
+  --focus: #8b95f2;
+  --shadow-1: 0 1px 2px rgba(0, 0, 0, 0.45);
+  --shadow-2: 0 12px 34px rgba(0, 0, 0, 0.6);
+  --wordmark-a: #aeb6ff;
+  --wordmark-b: #4d5aef;
+  --wordmark-c: #e6e9ff;
+  --wordmark-glow: rgba(122, 133, 255, 0.55);
+  color-scheme: dark;
 }
 
 *,

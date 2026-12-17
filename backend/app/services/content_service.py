@@ -20,6 +20,7 @@ import os
 import shutil
 import sqlite3
 import uuid
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, Optional, Tuple
 
@@ -248,6 +249,11 @@ def write_content(
             {"max_edit_bytes": ctx.settings.max_edit_bytes},
         )
 
+    # Keep the text being replaced, before it is replaced. This is the one
+    # feature a local-first editor gets for free: history is files on disk, in
+    # the Vault, readable without Fono.
+    _snapshot_version(ctx, row, current_bytes)
+
     try:
         ctx.root.tmp_dir.mkdir(parents=True, exist_ok=True)
         temp = ctx.root.tmp_dir / f"{uuid.uuid4().hex}.save"
@@ -289,6 +295,70 @@ def write_content(
     result = content_payload(ctx, updated)
     result["saved_at"] = now_iso()
     return result
+
+
+# ---------------------------------------------------------------------------
+# Version history
+# ---------------------------------------------------------------------------
+VERSIONS_DIR = "versions"
+VERSIONS_KEEP = 50
+
+
+def versions_root(ctx: VaultContext) -> Path:
+    return ctx.root.fono_dir / VERSIONS_DIR
+
+
+def _snapshot_version(ctx: VaultContext, row, raw: bytes) -> None:
+    """Write the previous bytes to .fono/versions/<item>/<utc>-<hash>.md."""
+
+    if not raw:
+        return
+    try:
+        folder = versions_root(ctx) / row["id"]
+        folder.mkdir(parents=True, exist_ok=True)
+        stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
+        name = f"{stamp}-{sha256_bytes(raw)[:8]}{Path(row['name']).suffix or '.md'}"
+        (folder / name).write_bytes(raw)
+        # Keep the newest N, so a busy night cannot fill the disk.
+        existing = sorted(folder.iterdir(), key=lambda path: path.name)
+        for old in existing[:-VERSIONS_KEEP]:
+            old.unlink(missing_ok=True)
+    except OSError:
+        # History is a convenience: a read-only Vault still saves the file.
+        pass
+
+
+def list_versions(ctx: VaultContext, item_id: str) -> Dict[str, Any]:
+    row = _file_item(ctx, item_id)
+    folder = versions_root(ctx) / row["id"]
+    if not folder.is_dir():
+        return {"item_id": item_id, "versions": []}
+    versions = []
+    for path in sorted(folder.iterdir(), reverse=True):
+        if not path.is_file():
+            continue
+        parts = path.stem.split("-", 1)
+        versions.append(
+            {
+                "name": path.name,
+                "saved_at": parts[0] if parts else "",
+                "size_bytes": path.stat().st_size,
+            }
+        )
+    return {"item_id": item_id, "versions": versions}
+
+
+def read_version(ctx: VaultContext, item_id: str, name: str) -> Dict[str, Any]:
+    _file_item(ctx, item_id)
+    if "/" in name or "\\" in name or name.startswith("."):
+        raise bad_request("invalid_version", "That version name is not valid.")
+    path = versions_root(ctx) / item_id / name
+    if not path.is_file():
+        raise not_found("version_missing", "That version is not on disk.", name=name)
+    return {
+        "name": name,
+        "content": path.read_text(encoding="utf-8", errors="replace"),
+    }
 
 
 def raw_path(ctx: VaultContext, item_id: str) -> Tuple[Path, str, int]:
